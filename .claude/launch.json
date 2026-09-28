@@ -1,0 +1,12 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "fueltrip-dev",
+      "runtimeExecutable": "/bin/zsh",
+      "runtimeArgs": ["-c", "export PATH=/opt/homebrew/opt/node@22/bin:$PATH && npm run dev"],
+      "port": 3100,
+      "autoPort": true
+    }
+  ]
+}
