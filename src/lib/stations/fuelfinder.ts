@@ -1,5 +1,5 @@
 import type { FuelGrade, Station } from "../types";
-import { normalisePrice, type FeedResult } from "./retailerFeeds";
+import { MAX_FEED_AGE_DAYS, normalisePrice, type FeedResult } from "./retailerFeeds";
 
 /**
  * Fuel Finder's fuel_type codes (confirmed from a live response: "E5",
@@ -159,8 +159,15 @@ async function fetchPfsPrices(): Promise<RawPfsPrices[]> {
  * from fetchPfsPrices() into our Station shape (see types.ts). Returns null
  * for stations that are closed, have bad coordinates, or have no usable
  * price — same filtering rules parseFeed() applies in retailerFeeds.ts.
+ *
+ * Unlike the retailer feeds (one publish timestamp per whole feed), Fuel
+ * Finder gives a price_last_updated per price row, and plenty of real
+ * forecourts haven't reported in weeks or months (confirmed live: a station
+ * 63 days stale came through before this check existed). Each price row is
+ * dropped individually if it's older than MAX_FEED_AGE_DAYS, same threshold
+ * retailerFeeds.ts uses, rather than trusting the station as a whole.
  */
-function mapToStation(station: RawPfsStation, priceRows: RawPfsPrices["fuel_prices"]): Station | null {
+function mapToStation(station: RawPfsStation, priceRows: RawPfsPrices["fuel_prices"], now = new Date()): Station | null {
   if (!station.node_id || station.permanent_closure) return null;
 
   // location's actual contents are unconfirmed (the docs example collapsed
@@ -172,6 +179,7 @@ function mapToStation(station: RawPfsStation, priceRows: RawPfsPrices["fuel_pric
     return null;
   }
 
+  const maxAgeMs = MAX_FEED_AGE_DAYS * 86_400_000;
   const prices: Station["prices"] = {};
   let newestUpdate = "";
   for (const row of priceRows ?? []) {
@@ -179,8 +187,10 @@ function mapToStation(station: RawPfsStation, priceRows: RawPfsPrices["fuel_pric
     if (!grade) continue;
     const p = normalisePrice(row.price);
     if (p == null) continue;
+    const updated = row.price_last_updated ? Date.parse(row.price_last_updated) : NaN;
+    if (!Number.isFinite(updated) || now.getTime() - updated > maxAgeMs) continue;
     prices[grade] = p;
-    if (row.price_last_updated && row.price_last_updated > newestUpdate) newestUpdate = row.price_last_updated;
+    if (row.price_last_updated! > newestUpdate) newestUpdate = row.price_last_updated!;
   }
   if (Object.keys(prices).length === 0) return null;
 
@@ -210,7 +220,7 @@ let inflight: Promise<FeedResult> | null = null;
  * same caching strategy as loadRetailerFeeds() in retailerFeeds.ts, so
  * tripPlan.ts can call this one alongside that one.
  */
-export async function loadFuelFinderStations(): Promise<FeedResult> {
+export async function loadFuelFinderStations(now = new Date()): Promise<FeedResult> {
   if (cache && Date.now() - cache.at < CACHE_TTL_MS) return cache.result;
 
   inflight ??= (async (): Promise<FeedResult> => {
@@ -221,7 +231,7 @@ export async function loadFuelFinderStations(): Promise<FeedResult> {
       const mapped: Station[] = [];
       let newestOverall = "";
       for (const s of stations) {
-        const station = mapToStation(s, pricesByNode.get(s.node_id));
+        const station = mapToStation(s, pricesByNode.get(s.node_id), now);
         if (!station) continue;
         mapped.push(station);
         if (station.updatedAt > newestOverall) newestOverall = station.updatedAt;

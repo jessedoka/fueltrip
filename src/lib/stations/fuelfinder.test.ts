@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const env = { ...process.env };
+const NOW = new Date("2026-10-01T12:00:00Z");
 
 beforeEach(() => {
   process.env.FUEL_FINDER_CLIENT_ID = "test-id";
@@ -63,9 +64,9 @@ describe("loadFuelFinderStations", () => {
           {
             node_id: "A1",
             fuel_prices: [
-              { fuel_type: "E10", price: 1.429, price_last_updated: "2026-09-28T09:00:00Z" },
-              { fuel_type: "B7_STANDARD", price: 1.519, price_last_updated: "2026-09-28T09:00:00Z" },
-              { fuel_type: "HVO", price: 1.8, price_last_updated: "2026-09-28T09:00:00Z" },
+              { fuel_type: "E10", price: 1.429, price_last_updated: "2026-09-30T09:00:00Z" },
+              { fuel_type: "B7_STANDARD", price: 1.519, price_last_updated: "2026-09-30T09:00:00Z" },
+              { fuel_type: "HVO", price: 1.8, price_last_updated: "2026-09-30T09:00:00Z" },
             ],
           },
         ],
@@ -73,7 +74,7 @@ describe("loadFuelFinderStations", () => {
     });
 
     const { loadFuelFinderStations } = await import("./fuelfinder");
-    const result = await loadFuelFinderStations();
+    const result = await loadFuelFinderStations(NOW);
 
     expect(result.source).toBe("Fuel Finder");
     expect(result.stations).toHaveLength(1);
@@ -94,13 +95,13 @@ describe("loadFuelFinderStations", () => {
         [{ node_id: "A2", brand_name: "Shell", location: { postcode: "SW1 1AA", latitude: 51.5, longitude: -0.1 } }],
       ],
       "fuel-prices": [
-        [{ node_id: "A1", fuel_prices: [{ fuel_type: "E10", price: 1.429 }] }],
-        [{ node_id: "A2", fuel_prices: [{ fuel_type: "E10", price: 1.399 }] }],
+        [{ node_id: "A1", fuel_prices: [{ fuel_type: "E10", price: 1.429, price_last_updated: "2026-09-30T09:00:00Z" }] }],
+        [{ node_id: "A2", fuel_prices: [{ fuel_type: "E10", price: 1.399, price_last_updated: "2026-09-30T09:00:00Z" }] }],
       ],
     });
 
     const { loadFuelFinderStations } = await import("./fuelfinder");
-    const result = await loadFuelFinderStations();
+    const result = await loadFuelFinderStations(NOW);
     expect(result.stations.map((s) => s.id).sort()).toEqual(["Fuel Finder:A1", "Fuel Finder:A2"]);
   });
 
@@ -111,7 +112,46 @@ describe("loadFuelFinderStations", () => {
     });
 
     const { loadFuelFinderStations } = await import("./fuelfinder");
-    const result = await loadFuelFinderStations();
+    const result = await loadFuelFinderStations(NOW);
+    expect(result.stations).toHaveLength(0);
+  });
+
+  it("drops individual price rows older than the staleness window, even when the station is otherwise valid", async () => {
+    // Confirmed live: a real forecourt came through with a price 63 days
+    // old. Fuel Finder doesn't publish one feed-wide timestamp like the
+    // retailer feeds do — each price row ages independently, so each row
+    // needs its own staleness check rather than trusting the station.
+    mockApi({
+      pfs: [[{ node_id: "A1", brand_name: "Esso", location: { postcode: "LE3 2FU", latitude: 52.63, longitude: -1.17 } }]],
+      "fuel-prices": [
+        [
+          {
+            node_id: "A1",
+            fuel_prices: [
+              { fuel_type: "E10", price: 1.559, price_last_updated: "2026-09-30T09:00:00Z" }, // 1 day old: fresh
+              { fuel_type: "B7_STANDARD", price: 1.759, price_last_updated: "2026-07-30T09:00:00Z" }, // 63 days old: stale
+            ],
+          },
+        ],
+      ],
+    });
+
+    const { loadFuelFinderStations } = await import("./fuelfinder");
+    const result = await loadFuelFinderStations(NOW);
+    expect(result.stations).toHaveLength(1);
+    expect(result.stations[0].prices).toEqual({ E10: 155.9 });
+  });
+
+  it("drops a station entirely when every price row is stale", async () => {
+    mockApi({
+      pfs: [[{ node_id: "A1", brand_name: "Esso", location: { postcode: "LE3 2FU", latitude: 52.63, longitude: -1.17 } }]],
+      "fuel-prices": [
+        [{ node_id: "A1", fuel_prices: [{ fuel_type: "E10", price: 1.559, price_last_updated: "2026-07-30T09:00:00Z" }] }],
+      ],
+    });
+
+    const { loadFuelFinderStations } = await import("./fuelfinder");
+    const result = await loadFuelFinderStations(NOW);
     expect(result.stations).toHaveLength(0);
   });
 
@@ -120,7 +160,7 @@ describe("loadFuelFinderStations", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     const { loadFuelFinderStations } = await import("./fuelfinder");
-    const result = await loadFuelFinderStations();
+    const result = await loadFuelFinderStations(NOW);
     expect(result.stations).toHaveLength(0);
     expect(result.error).toMatch(/401/);
   });
