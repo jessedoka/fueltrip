@@ -1,6 +1,7 @@
 import { bbox, minutesAt, projectOntoLine, simplifyLine } from "./geo";
 import { planStops, type Candidate } from "./planner";
 import { getRoutes, type RoadRoute } from "./routing";
+import { loadFuelFinderStations } from "./stations/fuelfinder";
 import { freshStations, loadRetailerFeeds } from "./stations/retailerFeeds";
 import type {
   FuelGrade,
@@ -37,7 +38,12 @@ interface CorridorStation {
 }
 
 export async function planTrip(req: PlanRequest): Promise<PlanResponse> {
-  const [routes, feeds] = await Promise.all([getRoutes(req.from, req.to), loadRetailerFeeds()]);
+  const [routes, retailerFeeds, fuelFinderFeed] = await Promise.all([
+    getRoutes(req.from, req.to),
+    loadRetailerFeeds(),
+    loadFuelFinderStations(),
+  ]);
+  const feeds = [...retailerFeeds, fuelFinderFeed];
   const stations = freshStations(feeds);
   const warnings: string[] = [];
 

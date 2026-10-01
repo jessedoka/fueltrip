@@ -144,14 +144,23 @@ export async function loadRetailerFeeds(): Promise<FeedResult[]> {
   return inflight;
 }
 
+/**
+ * The same forecourt can appear in more than one feed (e.g. a BP site in the
+ * Moto feed, or in both a retailer feed and Fuel Finder). Different sources
+ * use different site IDs for the same place, so stations with a postcode are
+ * matched by postcode; the rest fall back to matching by their raw site ID.
+ */
+function dedupeKey(st: Station): string {
+  const postcode = st.postcode.replace(/\s+/g, "").toUpperCase();
+  return postcode || `id:${st.id.slice(st.id.indexOf(":") + 1)}`;
+}
+
 export function freshStations(feeds: FeedResult[]): Station[] {
-  // The same forecourt can appear in two feeds (e.g. a BP site in the Moto feed).
-  // Keep the most recently updated copy.
   const bySite = new Map<string, Station>();
   for (const feed of feeds) {
     if (feed.stale) continue;
     for (const st of feed.stations) {
-      const key = st.id.slice(st.id.indexOf(":") + 1);
+      const key = dedupeKey(st);
       const prev = bySite.get(key);
       if (!prev || st.updatedAt > prev.updatedAt) bySite.set(key, st);
     }
