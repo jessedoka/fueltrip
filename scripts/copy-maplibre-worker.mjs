@@ -10,6 +10,6 @@ const out = join(import.meta.dirname, "..", "public", "maplibre");
 
 mkdirSync(out, { recursive: true });
 for (const file of ["maplibre-gl-worker.mjs", "maplibre-gl-shared.mjs"]) {
-  cpSync(join(dist, file), join(out, file));
+	cpSync(join(dist, file), join(out, file));
 }
 console.log("Copied MapLibre worker to public/maplibre");

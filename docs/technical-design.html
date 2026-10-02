@@ -1,0 +1,662 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<title>FuelTrip Technical Design</title>
+<style>
+  @page { size: A4; margin: 20mm 18mm 20mm 18mm; }
+  :root { --ink:#0a0a0a; --muted:#525252; --line:#e5e5e5; --blue:#1d4ed8; --soft:#f5f5f5; }
+  * { box-sizing: border-box; }
+  body { font: 10pt/1.55 -apple-system, "Helvetica Neue", Helvetica, Arial, sans-serif; color: var(--ink); margin: 0; }
+  h1 { font-size: 20pt; margin: 0 0 6pt; letter-spacing: -0.01em; }
+  h2 { font-size: 14pt; margin: 22pt 0 6pt; padding-top: 4pt; border-top: 2px solid var(--ink); break-after: avoid; }
+  h3 { font-size: 11pt; margin: 14pt 0 4pt; break-after: avoid; }
+  p { margin: 0 0 7pt; }
+  ul, ol { margin: 0 0 8pt; padding-left: 16pt; }
+  li { margin-bottom: 2pt; }
+  code { font: 8.6pt/1.4 "SF Mono", Menlo, monospace; background: var(--soft); padding: 0 3px; border-radius: 3px; }
+  pre { font: 8.2pt/1.45 "SF Mono", Menlo, monospace; background: #fafafa; border: 1px solid var(--line); border-left: 3px solid var(--blue); padding: 8pt 10pt; border-radius: 4px; white-space: pre-wrap; break-inside: avoid; margin: 0 0 9pt; }
+  pre code { background: none; padding: 0; font-size: inherit; }
+  table { width: 100%; border-collapse: collapse; margin: 4pt 0 10pt; font-size: 9pt; break-inside: auto; }
+  th, td { text-align: left; vertical-align: top; padding: 4pt 6pt; border-bottom: 1px solid var(--line); }
+  th { background: var(--soft); font-weight: 600; }
+  tr { break-inside: avoid; }
+  .note { background: #eff6ff; border-left: 3px solid var(--blue); padding: 7pt 10pt; margin: 6pt 0 10pt; border-radius: 3px; break-inside: avoid; }
+  .warn { background: #fffbeb; border-left: 3px solid #d97706; padding: 7pt 10pt; margin: 6pt 0 10pt; border-radius: 3px; break-inside: avoid; }
+  .muted { color: var(--muted); }
+  figure { margin: 6pt 0 12pt; break-inside: avoid; text-align: center; }
+  figure img { max-width: 100%; border: 1px solid var(--line); border-radius: 4px; }
+  figcaption { font-size: 8.5pt; color: var(--muted); margin-top: 4pt; }
+  .cover { height: 250mm; display: flex; flex-direction: column; justify-content: space-between; break-after: page; }
+  .brand { font-size: 12pt; font-weight: 700; letter-spacing: 0.25em; }
+  .cover h1 { font-size: 32pt; line-height: 1.1; margin-top: 60mm; }
+  .cover .sub { font-size: 13pt; color: var(--muted); max-width: 130mm; }
+  .meta td { border: 0; padding: 2pt 12pt 2pt 0; font-size: 9.5pt; }
+  .toc { break-after: page; }
+  .toc ol { columns: 1; font-size: 10.5pt; line-height: 1.9; }
+  .page-break { break-before: page; }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 10pt; }
+  svg text { font-family: -apple-system, Helvetica, Arial, sans-serif; }
+</style>
+</head>
+<body>
+
+<section class="cover">
+  <div class="brand">⛽ FUELTRIP</div>
+  <div>
+    <h1>Technical Design<br>Document</h1>
+    <p class="sub">A deep dive into every part of FuelTrip v0.1: a route planner that tells petrol and diesel drivers where to stop and exactly how many litres to buy, using live UK pump prices.</p>
+  </div>
+  <table class="meta">
+    <tr><td class="muted">Version</td><td>0.1 (scaffold, commit <code>9fe3363</code>)</td></tr>
+    <tr><td class="muted">Date</td><td>29 September 2026</td></tr>
+    <tr><td class="muted">Repository</td><td>github.com/jessedoka/fueltrip (private)</td></tr>
+    <tr><td class="muted">Status</td><td>Working prototype: web, UK only</td></tr>
+  </table>
+</section>
+
+<section class="toc">
+  <h1>Contents</h1>
+  <ol>
+    <li>Product summary and goals</li>
+    <li>System architecture</li>
+    <li>Technology stack</li>
+    <li>Repository layout</li>
+    <li>Domain model and units</li>
+    <li>Life of a plan request</li>
+    <li>Routing (OSRM)</li>
+    <li>Geocoding</li>
+    <li>Fuel price data</li>
+    <li>Finding stations along a route</li>
+    <li>The stop planner algorithm</li>
+    <li>Preferences and route recommendation</li>
+    <li>Assembling the trip plan</li>
+    <li>HTTP API reference</li>
+    <li>Frontend architecture</li>
+    <li>Map rendering</li>
+    <li>Design system</li>
+    <li>Testing</li>
+    <li>Development environment and tooling</li>
+    <li>Performance</li>
+    <li>Security and privacy</li>
+    <li>Limitations and risks</li>
+    <li>Roadmap</li>
+    <li>Open issues</li>
+    <li>Protecting the product</li>
+    <li>Appendix: tunable constants</li>
+  </ol>
+</section>
+
+<h2>1. Product summary and goals</h2>
+<p>FuelTrip does for petrol and diesel cars what Porsche's Chargetrip-based planner does for EVs. The driver enters a start, a destination, how full the tank is now, and how full they want it on arrival. FuelTrip returns:</p>
+<ul>
+  <li>the total trip time, including detours and time spent at the pump;</li>
+  <li>which stations to stop at, chosen from live UK pump prices;</li>
+  <li><b>how many litres to buy at each stop</b>, rather than a generic "fill up"; and</li>
+  <li>up to three alternative routes, each with its own time, stop count and fuel cost.</li>
+</ul>
+<p>Market research (September 2026) found no product that combines all four. Furkot and Roadtrip plan stops from tank range but ignore current fuel level and price. PetrolPrices, PetrolPal and Fuel Finder UK show cheap stations along a route but don't decide where to stop or how much to buy. Waze shows crowd-sourced prices that can be weeks old.</p>
+<h3>Design goals</h3>
+<ul>
+  <li><b>Correctness first.</b> Never plan a leg that runs the tank below a safety reserve. Always meet the arrival target, or explain why it can't be met.</li>
+  <li><b>Buy the right amount.</b> Litres per stop come from an optimiser, not a rule of thumb.</li>
+  <li><b>One knob for money vs time.</b> Cheapest, Balanced and Fastest are the same algorithm with a different value of the driver's time.</li>
+  <li><b>No API keys for development.</b> Every external dependency in v0.1 is free and keyless.</li>
+  <li><b>UK conventions.</b> Miles, UK mpg and pence per litre on screen; km, litres and pence internally.</li>
+</ul>
+
+<h2>2. System architecture</h2>
+<p>FuelTrip is a single Next.js application. The browser renders the form, results and map. Two route handlers on the server do the work, calling out to free public services.</p>
+<figure>
+<svg viewBox="0 0 700 340" width="100%" xmlns="http://www.w3.org/2000/svg">
+  <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#525252"/></marker></defs>
+  <rect x="10" y="20" width="190" height="290" rx="8" fill="#f5f5f5" stroke="#d4d4d4"/>
+  <text x="105" y="42" text-anchor="middle" font-size="12" font-weight="700">Browser</text>
+  <rect x="25" y="58" width="160" height="40" rx="6" fill="#fff" stroke="#0a0a0a"/><text x="105" y="82" text-anchor="middle" font-size="10.5">TripPlanner (state, form)</text>
+  <rect x="25" y="108" width="160" height="40" rx="6" fill="#fff" stroke="#0a0a0a"/><text x="105" y="132" text-anchor="middle" font-size="10.5">PlaceInput (autocomplete)</text>
+  <rect x="25" y="158" width="160" height="40" rx="6" fill="#fff" stroke="#0a0a0a"/><text x="105" y="182" text-anchor="middle" font-size="10.5">PlanDetails + FuelChart</text>
+  <rect x="25" y="208" width="160" height="40" rx="6" fill="#fff" stroke="#0a0a0a"/><text x="105" y="232" text-anchor="middle" font-size="10.5">MapView (MapLibre GL)</text>
+  <rect x="25" y="258" width="160" height="36" rx="6" fill="#fff" stroke="#a3a3a3" stroke-dasharray="3 3"/><text x="105" y="280" text-anchor="middle" font-size="10">localStorage (car settings)</text>
+
+  <rect x="255" y="20" width="200" height="290" rx="8" fill="#eff6ff" stroke="#93b4f5"/>
+  <text x="355" y="42" text-anchor="middle" font-size="12" font-weight="700">Next.js server</text>
+  <rect x="270" y="58" width="170" height="36" rx="6" fill="#fff" stroke="#1d4ed8"/><text x="355" y="80" text-anchor="middle" font-size="10.5">GET /api/geocode</text>
+  <rect x="270" y="104" width="170" height="36" rx="6" fill="#fff" stroke="#1d4ed8"/><text x="355" y="126" text-anchor="middle" font-size="10.5">POST /api/plan</text>
+  <rect x="270" y="150" width="170" height="30" rx="6" fill="#fff" stroke="#737373"/><text x="355" y="169" text-anchor="middle" font-size="10">tripPlan.ts (orchestrator)</text>
+  <rect x="270" y="188" width="80" height="30" rx="6" fill="#fff" stroke="#737373"/><text x="310" y="207" text-anchor="middle" font-size="9.5">routing.ts</text>
+  <rect x="360" y="188" width="80" height="30" rx="6" fill="#fff" stroke="#737373"/><text x="400" y="207" text-anchor="middle" font-size="9.5">retailerFeeds</text>
+  <rect x="270" y="226" width="80" height="30" rx="6" fill="#fff" stroke="#737373"/><text x="310" y="245" text-anchor="middle" font-size="9.5">geo.ts</text>
+  <rect x="360" y="226" width="80" height="30" rx="6" fill="#0a0a0a"/><text x="400" y="245" text-anchor="middle" font-size="9.5" fill="#fff">planner.ts</text>
+  <rect x="270" y="264" width="170" height="30" rx="6" fill="#fff" stroke="#a3a3a3" stroke-dasharray="3 3"/><text x="355" y="283" text-anchor="middle" font-size="9.5">in-memory feed cache (30 min)</text>
+
+  <rect x="510" y="20" width="180" height="290" rx="8" fill="#f5f5f5" stroke="#d4d4d4"/>
+  <text x="600" y="42" text-anchor="middle" font-size="12" font-weight="700">External services</text>
+  <rect x="525" y="58" width="150" height="34" rx="6" fill="#fff" stroke="#a3a3a3"/><text x="600" y="79" text-anchor="middle" font-size="10">postcodes.io</text>
+  <rect x="525" y="100" width="150" height="34" rx="6" fill="#fff" stroke="#a3a3a3"/><text x="600" y="121" text-anchor="middle" font-size="10">Photon (OSM geocoder)</text>
+  <rect x="525" y="142" width="150" height="34" rx="6" fill="#fff" stroke="#a3a3a3"/><text x="600" y="163" text-anchor="middle" font-size="10">OSRM routing</text>
+  <rect x="525" y="184" width="150" height="46" rx="6" fill="#fff" stroke="#a3a3a3"/><text x="600" y="203" text-anchor="middle" font-size="10">Retailer price feeds</text><text x="600" y="218" text-anchor="middle" font-size="9" fill="#525252">Asda, Esso, JET, Moto…</text>
+  <rect x="525" y="238" width="150" height="34" rx="6" fill="#fff" stroke="#a3a3a3"/><text x="600" y="259" text-anchor="middle" font-size="10">OpenFreeMap tiles</text>
+
+  <line x1="185" y1="128" x2="268" y2="80" stroke="#525252" marker-end="url(#a)"/>
+  <line x1="185" y1="78" x2="268" y2="120" stroke="#525252" marker-end="url(#a)"/>
+  <line x1="440" y1="76" x2="523" y2="76" stroke="#525252" marker-end="url(#a)"/>
+  <line x1="440" y1="80" x2="523" y2="115" stroke="#525252" marker-end="url(#a)"/>
+  <line x1="350" y1="203" x2="523" y2="159" stroke="#525252" marker-end="url(#a)"/>
+  <line x1="440" y1="203" x2="523" y2="207" stroke="#525252" marker-end="url(#a)"/>
+  <path d="M185,238 C 215,338 470,338 523,262" fill="none" stroke="#525252" marker-end="url(#a)"/>
+</svg>
+<figcaption>Figure 1. Components and data flow. The map loads tiles directly from OpenFreeMap; everything else goes through the Next.js server.</figcaption>
+</figure>
+<p>Why proxy through the server rather than calling the services from the browser?</p>
+<ul>
+  <li>The price feeds don't send CORS headers, and some reject unknown clients.</li>
+  <li>Station data is shared by all users, so a single server-side cache saves hundreds of requests per plan.</li>
+  <li>The planner runs next to the data, so the browser only receives the finished plan (about 40 KB for a 500 km trip).</li>
+  <li>Swapping a provider (e.g. self-hosted OSRM, or adding Fuel Finder) doesn't touch the frontend.</li>
+</ul>
+
+<h2>3. Technology stack</h2>
+<table>
+<tr><th>Layer</th><th>Choice</th><th>Version</th><th>Why</th></tr>
+<tr><td>Runtime</td><td>Node.js (Homebrew <code>node@22</code>)</td><td>22.23.3</td><td>Current LTS; built-in <code>fetch</code>, <code>AbortSignal.timeout</code>, <code>Intl</code> time zones.</td></tr>
+<tr><td>Framework</td><td>Next.js, App Router</td><td>16.3.6</td><td>One codebase for UI and API; route handlers; easy deploy.</td></tr>
+<tr><td>UI</td><td>React</td><td>19.2.8</td><td>Comes with Next; <code>useSyncExternalStore</code> for storage.</td></tr>
+<tr><td>Styling</td><td>Tailwind CSS</td><td>4.x</td><td>Utility classes; tokens in <code>globals.css</code>.</td></tr>
+<tr><td>Map</td><td>MapLibre GL JS</td><td>6.11.2</td><td>Open-source vector maps, no key; GeoJSON layers and HTML markers.</td></tr>
+<tr><td>Language</td><td>TypeScript</td><td>5.x</td><td>Strict types shared between client and server (<code>types.ts</code>).</td></tr>
+<tr><td>Tests</td><td>Vitest</td><td>5.0.2</td><td>Fast, ESM-native, zero config.</td></tr>
+<tr><td>Lint</td><td>ESLint + eslint-config-next</td><td>9.x</td><td>Includes React Compiler hook rules (see §15).</td></tr>
+</table>
+
+<h2>4. Repository layout</h2>
+<pre><code>fueltrip/
+├── src/
+│   ├── app/
+│   │   ├── layout.tsx            Root layout, fonts, metadata
+│   │   ├── page.tsx              Renders &lt;TripPlanner /&gt;
+│   │   ├── globals.css           Tailwind import, tokens, map marker styles
+│   │   └── api/
+│   │       ├── plan/route.ts     POST /api/plan: validation + planTrip()
+│   │       └── geocode/route.ts  GET /api/geocode?q=
+│   ├── components/
+│   │   ├── TripPlanner.tsx       Page shell, form, results, settings storage
+│   │   ├── PlaceInput.tsx        Place search combobox
+│   │   ├── PlanDetails.tsx       Summary, timeline, stop cards, sources
+│   │   ├── FuelChart.tsx         SVG fuel-level chart
+│   │   └── MapView.tsx           MapLibre map, routes, markers, labels
+│   └── lib/
+│       ├── types.ts              Domain types shared by client and server
+│       ├── vehicles.ts           Presets, mpg ↔ litres/km, reserve constant
+│       ├── format.ts             Duration, distance, money, clock helpers
+│       ├── geo.ts                Haversine, line measuring, projection, simplification
+│       ├── routing.ts            OSRM client
+│       ├── geocode.ts            postcodes.io + Photon
+│       ├── planner.ts            Stop/litres optimiser (pure)
+│       ├── planner.test.ts
+│       ├── tripPlan.ts           Orchestration: routes × stations × planner
+│       └── stations/
+│           ├── retailerFeeds.ts  Price feed fetching, parsing, caching
+│           └── retailerFeeds.test.ts
+├── scripts/copy-maplibre-worker.mjs   postinstall: serve MapLibre worker
+├── design/                            UI screenshots, design notes, shoot.mjs
+├── .claude/launch.json                Dev server config for the Claude app
+└── README.md</code></pre>
+<p>About 2,600 lines of TypeScript. <code>lib/</code> has no React imports; <code>planner.ts</code> and <code>geo.ts</code> have no I/O at all, which keeps them easy to test.</p>
+
+<h2>5. Domain model and units</h2>
+<p>All shared types live in <code>src/lib/types.ts</code>. Internally everything is in <b>km, minutes, litres and pence</b>. Conversion to miles and mpg happens only at the edges: the form reads mpg, and <code>format.ts</code> displays miles.</p>
+<table>
+<tr><th>Type</th><th>Key fields</th><th>Notes</th></tr>
+<tr><td><code>Place</code></td><td>label, lat, lng</td><td>Output of geocoding; input to planning.</td></tr>
+<tr><td><code>Vehicle</code></td><td>fuel (petrol | diesel), tankLitres, mpg</td><td>mpg is <i>UK</i> gallons (4.546 L).</td></tr>
+<tr><td><code>Station</code></td><td>id, brand, address, postcode, lat, lng, prices, updatedAt, source</td><td><code>prices</code> maps grade → pence per litre. id is <code>source:site_id</code>.</td></tr>
+<tr><td><code>FuelGrade</code></td><td>E10, E5, B7, SDV</td><td>E10 standard petrol, E5 super/premium petrol, B7 diesel, SDV premium diesel.</td></tr>
+<tr><td><code>PlanRequest</code></td><td>from, to, vehicle, startFuelPct, arrivalFuelPct, preference, departAt?</td><td>Body of <code>POST /api/plan</code>.</td></tr>
+<tr><td><code>PlannedStop</code></td><td>station, grade, pricePpl, kmAlong, etaMin, detourMin, arrive/departFuelPct, litres, costPence, stopMin</td><td>One per stop, in route order.</td></tr>
+<tr><td><code>TripPlan</code></td><td>feasible, reason?, stops, distanceKm, durationMin, fuelCostPence, litresBought, litresUsed, arrivalFuelPct, profile</td><td><code>profile</code> is the fuel chart's points.</td></tr>
+<tr><td><code>RouteOption</code></td><td>id, geometry, distanceKm, driveMin, plan, candidateCount</td><td>One per OSRM alternative.</td></tr>
+<tr><td><code>PlanResponse</code></td><td>routes, recommendedId, departAt, priceFreshness, warnings</td><td>Body of the response.</td></tr>
+</table>
+<h3>Fuel economy conversion</h3>
+<pre><code>litresPerKm(mpg) = 4.54609 / (mpg × 1.609344)
+// 44 mpg → 0.0642 L/km → 6.42 L/100 km
+rangeKm(vehicle, pct) = tankLitres × pct/100 / litresPerKm(mpg)</code></pre>
+<p>Fuel grade selection (<code>gradesFor</code>): petrol cars accept E10, falling back to E5 where a station doesn't list E10; diesel cars accept B7 only.</p>
+
+<h2>6. Life of a plan request</h2>
+<p>This is what happens between pressing <b>Plan trip</b> and seeing the result:</p>
+<ol>
+  <li><b>Browser</b> (<code>TripPlanner.plan()</code>) POSTs the <code>PlanRequest</code> JSON to <code>/api/plan</code>.</li>
+  <li><b>Validation</b> (<code>parsePlanRequest</code>) checks coordinates, tank 10–200 L, mpg 5–150, start 1–100%, arrival 0–99%. Bad input gets a 400 with a human-readable message.</li>
+  <li><b>In parallel</b>, <code>planTrip()</code> requests routes from OSRM and loads the price feeds. The feeds usually come from the 30-minute cache.</li>
+  <li><code>freshStations()</code> drops stale feeds and de-duplicates stations that appear in two feeds.</li>
+  <li><b>For each route alternative</b>:
+    <ol type="a">
+      <li><code>stationsAlongRoute()</code> finds stations within 2.5 km of the line, estimates each detour, and keeps the best 3 per 5 km stretch.</li>
+      <li><code>planStops()</code> runs the optimiser and returns stops and litres.</li>
+      <li><code>planRoute()</code> adds ETAs, fuel percentages and the chart profile, and simplifies the geometry for the browser.</li>
+    </ol>
+  </li>
+  <li>The route with the lowest score for the chosen preference becomes <code>recommendedId</code>.</li>
+  <li>The browser selects the recommended route, draws all routes on the map and shows the plan.</li>
+</ol>
+<div class="note">Measured on the reference trip (NE16 5PU → SM1 2SY, 496 km, 2 alternatives): <b>0.83 s</b> end to end, of which almost all is the OSRM call. Around 70 candidate stations per route; the planner itself takes a few milliseconds.</div>
+
+<h2>7. Routing (OSRM)</h2>
+<p><code>src/lib/routing.ts</code> calls OSRM's <code>/route/v1/driving</code> endpoint:</p>
+<pre><code>{OSRM_URL}/route/v1/driving/{lng1},{lat1};{lng2},{lat2}
+  ?overview=full&amp;geometries=geojson&amp;annotations=duration&amp;alternatives=3</code></pre>
+<ul>
+  <li><code>overview=full</code> returns every vertex (thousands for a long trip). The server needs full detail to project stations accurately; it simplifies before sending to the browser.</li>
+  <li><code>annotations=duration</code> gives the travel time of every segment. This is what lets us compute an accurate ETA at any point on the route, rather than assuming constant speed.</li>
+  <li><code>alternatives=3</code> asks for up to three routes. OSRM often returns fewer.</li>
+  <li><code>OSRM_URL</code> defaults to the public demo server and can be pointed at a self-hosted instance with an environment variable.</li>
+</ul>
+<h3>Measured lines</h3>
+<p>Each route becomes a <code>MeasuredLine</code> (<code>geo.ts</code>): the coordinates plus two running totals, <code>cumKm</code> (haversine distance) and <code>cumMin</code> (sum of OSRM segment durations). The route's <code>distanceKm</code> is taken from <code>cumKm</code>'s last value rather than OSRM's own figure, so that "distance along the route" for stations and the route's total always agree. <code>minutesAt(line, km)</code> binary-searches <code>cumKm</code> and interpolates <code>cumMin</code>.</p>
+
+<h2>8. Geocoding</h2>
+<p><code>src/lib/geocode.ts</code> resolves what the user types into a <code>Place</code>, using a three-step strategy:</p>
+<table>
+<tr><th>Input looks like</th><th>Detection</th><th>Service</th></tr>
+<tr><td>A full postcode anywhere in the text, e.g. <code>SM1 2SY Tate Road</code></td><td><code>/\b([A-Z]{1,2}\d[A-Z\d]?)\s*(\d[A-Z]{2})\b/i</code></td><td>postcodes.io lookup. Any extra text is kept in the label.</td></tr>
+<tr><td>A partial postcode, e.g. <code>NE16</code> or <code>NE16 5</code></td><td><code>/^[A-Z]{1,2}\d[A-Z\d]?(\s*\d[A-Z]?)?$/i</code></td><td>postcodes.io autocomplete, then one bulk lookup for coordinates.</td></tr>
+<tr><td>Anything else</td><td>fallback</td><td>Photon (Komoot's OSM geocoder), restricted to a UK bounding box and biased towards the middle of England.</td></tr>
+</table>
+<p>Photon results are turned into labels like "name, street, town, postcode" and de-duplicated. Every call has an 8-second timeout. The browser debounces keystrokes by 250 ms and aborts the previous request when the user keeps typing.</p>
+
+<h2>9. Fuel price data</h2>
+<p>In 2023 the Competition and Markets Authority asked large UK retailers to publish their pump prices as open JSON. The feeds share one format:</p>
+<pre><code>{ "last_updated": "28/09/2026 10:23:03",
+  "stations": [ { "site_id": "gcqfn1wd5k4j", "brand": "Asda",
+      "address": "Abbey Park - North London Road, Coventry", "postcode": "CV3 4AR",
+      "location": { "latitude": 52.3914, "longitude": -1.4868 },
+      "prices": { "E10": 172.9, "B7": 196.7 } } ] }</code></pre>
+<h3>Feed status (checked 28 Sep 2026)</h3>
+<table>
+<tr><th>Source</th><th>Stations</th><th>Status</th></tr>
+<tr><td>Asda</td><td>790</td><td>Fresh</td></tr>
+<tr><td>Motor Fuel Group</td><td>1,225</td><td>Fresh</td></tr>
+<tr><td>Esso</td><td>193</td><td>Fresh</td></tr>
+<tr><td>SGN</td><td>112</td><td>Fresh</td></tr>
+<tr><td>Moto (motorway services)</td><td>47</td><td>Fresh</td></tr>
+<tr><td>JET</td><td>11</td><td>Fresh</td></tr>
+<tr><td>Rontec, Shell, Applegreen</td><td>265, –, 65</td><td>Stale (May 2026 / Feb 2025): ignored</td></tr>
+<tr><td>Morrisons</td><td>1</td><td>Only a Gibraltar site: filtered out</td></tr>
+<tr><td>Tesco, BP, Sainsbury's</td><td>–</td><td>Blocked (403) or timing out: not in the list</td></tr>
+</table>
+<p>That's about 2,300 usable stations after de-duplication, a fraction of the ~8,000 UK forecourts. The fix is the statutory Fuel Finder API (issue #1).</p>
+<h3>Parsing and cleaning (<code>parseFeed</code>)</h3>
+<ul>
+  <li><b>Timestamps</b> are in UK local time. <code>parseFeedDate</code> reads the date as if it were UTC, asks <code>Intl</code> for the Europe/London offset at that moment (GMT or BST), and subtracts it. Tests cover both summer and winter.</li>
+  <li><b>Staleness:</b> a feed older than <code>MAX_FEED_AGE_DAYS = 7</code> is marked stale and ignored. Showing a six-month-old price as current would be worse than not showing the station.</li>
+  <li><b>Prices</b> (<code>normalisePrice</code>): strings are parsed; values under 10 are treated as pounds and multiplied by 100 (some feeds have done this historically); anything outside 80–400p is rejected as nonsense; results are rounded to 0.1p.</li>
+  <li><b>Coordinates</b> can be numbers or strings. Stations outside a rough UK box (lat 49.8–61, lng −8.7 to 2) are dropped, which also removes Gibraltar.</li>
+  <li><b>Brands</b> in all capitals ("ESSO") become title case; short or mixed-case brands ("BP", "JET", "Asda") are left alone.</li>
+  <li>Stations with no usable price or no <code>site_id</code> are skipped.</li>
+</ul>
+<h3>De-duplication and caching</h3>
+<p>The same forecourt can appear in two feeds, for example a BP site at a Moto service area. <code>freshStations</code> keys stations by <code>site_id</code> (without the source prefix) and keeps the most recently updated copy.</p>
+<p><code>loadRetailerFeeds</code> fetches all feeds in parallel with a 12-second timeout each. A failed feed doesn't fail the plan; it just contributes no stations. Results are cached in module memory for 30 minutes. An <code>inflight</code> promise ensures that concurrent requests during a refresh share one set of fetches instead of stampeding the retailers.</p>
+<div class="warn">The module-level cache lives per server process. On serverless hosting each cold instance refetches the feeds, so a shared cache (Redis, KV, or a scheduled job writing to a database) is needed before real traffic.</div>
+
+<h2>10. Finding stations along a route</h2>
+<p><code>stationsAlongRoute()</code> in <code>tripPlan.ts</code> turns ~2,300 stations into a shortlist of candidates for one route.</p>
+<h3>Step 1: bounding-box prefilter</h3>
+<p>Compute the route's bounding box, padded by the corridor width (2.5 km). Anything outside it is skipped without any geometry work. For a Newcastle–London route this discards most of Scotland, Wales and the South West cheaply.</p>
+<h3>Step 2: projection onto the route</h3>
+<p><code>projectOntoLine()</code> finds the nearest point on the route to the station. For each segment it uses a local flat-earth approximation centred on the station:</p>
+<pre><code>kx = 111.32 × cos(lat)   // km per degree of longitude here
+ky = 110.574             // km per degree of latitude
+a, b = segment ends in km relative to the station
+t = clamp(−(a · (b − a)) / |b − a|², 0, 1)
+closest = a + t (b − a);  offRouteKm = |closest|</code></pre>
+<p>Over a few kilometres this is accurate to well under 1%. The result also gives <code>kmAlong</code> and <code>minAlong</code> by interpolating the segment's cumulative values at <code>t</code>. Stations more than 2.5 km off the route are dropped.</p>
+<h3>Step 3: detour estimate</h3>
+<pre><code>detourKm  = offRouteKm × 2 × 1.3 + 0.3   // there and back, road factor, forecourt
+detourMin = detourKm / 40 km/h × 60</code></pre>
+<p>A motorway service station 100 m from the line costs about 0.6 km and 0.8 minutes; a supermarket 2 km away in town costs about 5.5 km and 8 minutes. This is the biggest approximation in the system: see §22 and issue #2.</p>
+<h3>Step 4: binning</h3>
+<p>Towns can put dozens of stations next to the route. To keep the optimiser fast, the route is cut into 5 km bins and each bin keeps its best 3 stations ranked by <code>price + 2 × detourMin</code>. A 500 km route therefore has at most 300 candidates, and in practice around 60–80.</p>
+
+<h2>11. The stop planner algorithm</h2>
+<p><code>src/lib/planner.ts</code> is the core of the product. It is a pure function with no I/O.</p>
+<h3>Problem statement</h3>
+<p>Given a route of length <i>L</i> km, a tank of capacity <i>C</i> litres, consumption <i>c</i> L/km, starting fuel <i>F<sub>0</sub></i>, required arrival fuel <i>A</i>, a reserve <i>R</i>, and candidate stations each with a position, price, and detour cost, choose a sequence of stops and a purchase at each one that:</p>
+<ul>
+  <li>never arrives at a station with less than <i>R</i> litres, or at the destination with less than <i>A</i>;</li>
+  <li>never exceeds the tank; and</li>
+  <li>minimises <b>score = money spent + v × extra minutes</b>, where <i>v</i> is the value of the driver's time in pence per minute.</li>
+</ul>
+<p>This is a variant of the well-studied <i>gas station problem</i> (Khuller, Malekian and Mestre, 2007). A key result from that work: in an optimal plan, the amount bought at each stop is either <b>just enough to reach the next stop</b> or <b>a full tank</b>. The planner only needs to try those two options at each stop.</p>
+<h3>Nodes and fuel needed</h3>
+<p>Nodes are: the origin (index 0), the candidates sorted by <code>kmAlong</code>, and the destination (last index). Fuel needed between node <i>a</i> and a later node <i>b</i>:</p>
+<pre><code>need(a, b) = c × ( km_b − km_a + detourKm_a / 2 + detourKm_b / 2 )</code></pre>
+<p>Half of each station's detour is charged on the way in and half on the way out. The origin and destination have no detour.</p>
+<h3>Labels and the forward pass</h3>
+<p>A <b>label</b> at a node means "we can arrive here with <i>f</i> litres having spent this much". Each label stores <code>arriveL</code>, <code>score</code>, <code>money</code>, <code>extraMin</code>, and a pointer to its parent, so the plan can be read back at the end.</p>
+<pre><code>// Leaving home: no purchase possible
+for each node j reachable from the origin on startL:
+    add label(j, arriveL = startL − need(0, j))
+
+for i in stations, in route order:
+    for each non-dominated label at i (fuel f):
+        for j in later nodes (stop when even a full tank can't reach j):
+            floor      = (j is destination) ? A : R
+            minDepart  = need(i, j) + floor
+            if minDepart > C: skip j
+            for departL in { minDepart, C (if j isn't the destination) }:
+                buy = departL − f
+                if buy &lt; 1 L: skip       // not a real stop
+                stopMin = 5 + detourMin_i + buy / 30   // overhead + detour + pumping
+                money  += buy × price_i
+                score  = money + v × (extraMin + stopMin)
+                add label(j, arriveL = departL − need(i, j))
+
+answer = cheapest-score label at the destination with arriveL ≥ A</code></pre>
+<h3>Dominance pruning</h3>
+<p>Before expanding a node, its labels are sorted by fuel (highest first) and any label that has <i>less fuel and no better score</i> than one already kept is discarded. Having more fuel for the same money is never worse, because you can always buy less later. This keeps a handful of labels per node instead of hundreds.</p>
+<h3>Special cases</h3>
+<ul>
+  <li><b>Starting below the reserve.</b> If the user starts at, say, 5% with a 10% reserve, a strict rule would make every trip impossible. For the first leg only, the floor is <code>min(R, startL / 2)</code>: "you can limp to a station on half of what's left". The API adds a warning.</li>
+  <li><b>No purchase at the destination leg.</b> The "full tank" option isn't offered for the final leg, since fuel left over beyond the target has no value in the score.</li>
+  <li><b>Minimum purchase of 1 L.</b> Prevents pointless micro-stops.</li>
+  <li><b>Arrival target larger than the tank</b> returns an immediate, explained failure.</li>
+</ul>
+<h3>Explaining failures</h3>
+<p>When no label reaches the destination, <code>explainInfeasible</code> finds the most useful reason, in order: no stations on the route at all; not enough fuel to reach the first station; a gap between consecutive stations longer than a full tank's range (reporting the gap in km); otherwise "try a lower arrival target".</p>
+<h3>Complexity</h3>
+<p>With <i>n</i> candidates and <i>k</i> labels per node after pruning, the pass is <i>O(n × k × m)</i>, where <i>m</i> is the number of later nodes within one tank's range. For 80 candidates this is a few thousand operations, well under 10 ms.</p>
+<h3>Worked example (from the tests)</h3>
+<p>Tank 50 L, 0.1 L/km (500 km range), reserve and arrival target 5 L, start 20 L, route 900 km. Stations: <i>cheap</i> at 150 km (140p), <i>motorway</i> at 450 km (200p), <i>late</i> at 700 km (200p).</p>
+<ul>
+  <li>Buying just enough at <i>cheap</i> to reach <i>motorway</i> (30 L) and then 45 L at <i>motorway</i> costs 30×140 + 45×200 = <b>£132.00</b>.</li>
+  <li>The planner instead <b>fills up</b> at <i>cheap</i> (45 L), arrives at <i>motorway</i> with 20 L and tops up 30 L: 45×140 + 30×200 = <b>£123.00</b>.</li>
+</ul>
+<p>This is the behaviour that makes "how many litres" meaningful: buy a lot where it's cheap and only what you must where it's expensive.</p>
+
+<h2>12. Preferences and route recommendation</h2>
+<table>
+<tr><th>Preference</th><th>v (pence/min)</th><th>Equivalent</th><th>Effect</th></tr>
+<tr><td>Cheapest</td><td>3</td><td>£1.80/hour</td><td>Takes detours and extra stops for small savings</td></tr>
+<tr><td>Balanced</td><td>20</td><td>£12/hour</td><td>Saves money when it doesn't cost much time</td></tr>
+<tr><td>Fastest</td><td>300</td><td>£180/hour</td><td>Fewest, quickest stops; price barely matters</td></tr>
+</table>
+<p>On the reference diesel trip (20% → 50%), Cheapest made 2 stops for £79.91 in 366 minutes; Fastest made 1 stop for £83.55 in 353 minutes. Paying £3.64 to save 13 minutes is exactly the trade-off the knob controls.</p>
+<p>Across route alternatives, <code>planTrip</code> scores each feasible plan as <code>fuelCost + v × totalDuration</code> using the same <i>v</i>, and marks the lowest as recommended ("Best" in the UI). Infeasible routes score infinity.</p>
+
+<h2>13. Assembling the trip plan</h2>
+<p><code>planRoute()</code> turns the optimiser's litres into what the user sees:</p>
+<ul>
+  <li><b>ETA at each stop</b> = OSRM time to that point on the route (<code>minutesAt</code>) + time spent at earlier stops + half this stop's detour.</li>
+  <li><b>Total duration</b> = OSRM drive time + all extra minutes (overheads, detours, pumping).</li>
+  <li><b>Fuel percentages</b> on arrival and departure at each stop, and on arrival at the destination.</li>
+  <li><b>Fuel profile</b> for the chart: start, then an arrive and a depart point at each stop's km (drawing the vertical "refuel" jump), then the destination.</li>
+  <li><b>Litres used</b> = consumption × (route distance + chosen detours).</li>
+  <li><b>Geometry</b> is simplified with Douglas–Peucker at 15 m tolerance (<code>simplifyLine</code>), cutting ~10,000 vertices to under 1,000 with no visible difference.</li>
+</ul>
+
+<h2>14. HTTP API reference</h2>
+<h3>POST /api/plan</h3>
+<pre><code>// Request
+{ "from": { "label": "NE16 5PU", "lat": 54.9239, "lng": -1.6800 },
+  "to":   { "label": "SM1 2SY",  "lat": 51.3619, "lng": -0.2049 },
+  "vehicle": { "name": "Family petrol hatchback", "fuel": "petrol",
+               "tankLitres": 50, "mpg": 44 },
+  "startFuelPct": 50, "arrivalFuelPct": 15,
+  "preference": "balanced",               // cheapest | balanced | fastest
+  "departAt": "2026-09-28T17:00:00.000Z"  // optional, defaults to now
+}
+
+// Response (abridged)
+{ "recommendedId": "r0",
+  "departAt": "2026-09-28T17:00:00.000Z",
+  "warnings": [],
+  "priceFreshness": [ { "source": "Asda", "updatedAt": "…", "stations": 790 } ],
+  "routes": [ {
+    "id": "r0", "distanceKm": 496.1, "driveMin": 345.2, "candidateCount": 80,
+    "geometry": [[-1.68, 54.92], …],
+    "plan": {
+      "feasible": true, "durationMin": 352.4, "fuelCostPence": 2444,
+      "litresBought": 14.4, "litresUsed": 31.9, "arrivalFuelPct": 15,
+      "stops": [ { "station": { "brand": "JET", "postcode": "DN4 0TP", … },
+                   "grade": "E10", "pricePpl": 169.9, "kmAlong": 181,
+                   "litres": 14.4, "arriveFuelPct": 27, "departFuelPct": 56, … } ],
+      "profile": [ { "km": 0, "pct": 50 }, … ] } } ] }</code></pre>
+<table>
+<tr><th>Status</th><th>When</th></tr>
+<tr><td>200</td><td>Planned. Note a route can still have <code>plan.feasible: false</code> with a <code>reason</code>.</td></tr>
+<tr><td>400</td><td>Body isn't JSON, or a field fails validation. <code>{ "error": "Tank size should be 10–200 litres." }</code></td></tr>
+<tr><td>502</td><td>An upstream service failed, e.g. OSRM returned no route. <code>{ "error": "No drivable route between those places." }</code></td></tr>
+</table>
+<h3>GET /api/geocode?q=…</h3>
+<p>Returns <code>{ "results": Place[] }</code> (up to 6). Queries shorter than 2 characters return an empty list. Upstream failure returns 502 with an empty list and an <code>error</code> message.</p>
+
+<h2>15. Frontend architecture</h2>
+<p>The page is one client component tree under <code>TripPlanner</code>. There's no global state library; everything is local state in <code>TripPlanner</code>, passed down as props.</p>
+<table>
+<tr><th>State</th><th>Where</th><th>Persistence</th></tr>
+<tr><td>from, to</td><td><code>useState</code></td><td>None</td></tr>
+<tr><td>Vehicle, fuel levels, preference, units</td><td><code>useStoredSettings()</code></td><td>localStorage key <code>fueltrip:settings</code></td></tr>
+<tr><td>departAt</td><td><code>useState</code> (datetime-local string)</td><td>None</td></tr>
+<tr><td>response, selectedId, loading, error, showResults</td><td><code>useState</code></td><td>None</td></tr>
+</table>
+<h3>Settings persistence without hydration errors</h3>
+<p>The page is server-rendered, where <code>localStorage</code> doesn't exist. Reading it during render would make the server and browser HTML differ; reading it in an effect and calling <code>setState</code> is flagged by the React Compiler lint rule <code>set-state-in-effect</code>. The solution:</p>
+<ul>
+  <li><code>useSyncExternalStore</code> reads the raw string from localStorage in the browser and <code>null</code> on the server, so hydration matches and then updates.</li>
+  <li>The parsed object is cached by raw string (<code>parsedCache</code>) so each render returns the same reference, which <code>useSyncExternalStore</code> requires.</li>
+  <li>Edits go into local state and are written to localStorage inside the event handler, not in an effect. Storage errors (private browsing) are ignored.</li>
+</ul>
+<h3>PlaceInput</h3>
+<p>An ARIA combobox: <code>role="combobox"</code> input, <code>role="listbox"</code> suggestions, arrow keys, Enter and Escape. Typing clears the selected place. The input owns its text after mount; when the parent changes the place from outside (swap, "use my location"), it bumps a <code>key</code> so the input remounts with the new label. This avoids syncing props into state with an effect.</p>
+<h3>Other notable decisions</h3>
+<ul>
+  <li><code>MapView</code> is loaded with <code>next/dynamic</code> and <code>ssr: false</code>, since MapLibre needs WebGL and <code>window</code>.</li>
+  <li>The "use my location" button always renders and checks for <code>navigator.geolocation</code> on click. Node 22 defines <code>navigator</code> on the server but without geolocation, so a render-time check produced a hydration mismatch.</li>
+  <li>Changing preference on the results screen re-plans immediately with the new value.</li>
+  <li>Responsive layout: on phones the map takes the top 42% of the screen and the panel scrolls below; from 768px the panel floats over a full-screen map. The panel uses <code>flex-initial</code> + <code>min-h-0</code> so its content card shrinks to the available height and scrolls.</li>
+</ul>
+
+<h2>16. Map rendering</h2>
+<ul>
+  <li><b>Style:</b> OpenFreeMap Positron, a light grey basemap that makes blue routes and black markers stand out. Initial view fits Great Britain.</li>
+  <li><b>Routes:</b> one GeoJSON source with every alternative, drawn as two line layers: a white casing and the coloured line. The selected route is drawn on top (<code>line-sort-key</code>), wider and in blue-700; others are light blue. Clicking a route line selects it.</li>
+  <li><b>Markers</b> are HTML elements styled in <code>globals.css</code>: start pin, checkered finish pin, numbered stop pills showing price per litre, and route labels.</li>
+  <li><b>Route labels</b> are placed where each route is furthest from the others: sample ~60 points between 15% and 85% of the route, measure the distance to every other route, and pick the maximum. This keeps "5h 49m" and "6h 7m" from sitting on top of each other.</li>
+  <li><b>Framing:</b> whenever routes or endpoints change, the map fits all points with padding that accounts for the side panel on desktop.</li>
+  <li><b>Readiness:</b> a <code>ready</code> state flag is set on the map's <code>load</code> event; effects that draw layers wait for it.</li>
+</ul>
+<h3>Two MapLibre v6 gotchas</h3>
+<div class="warn">
+<p><b>1. The web worker.</b> MapLibre 6 is ESM-only and renders in a module web worker it loads by URL. Next's bundler doesn't emit that file, so <code>scripts/copy-maplibre-worker.mjs</code> (run on <code>postinstall</code>) copies <code>maplibre-gl-worker.mjs</code> and <code>maplibre-gl-shared.mjs</code> to <code>public/maplibre/</code>, and <code>MapView</code> calls <code>setWorkerUrl("/maplibre/maplibre-gl-worker.mjs")</code>. The copied files are git-ignored.</p>
+<p style="margin:0"><b>2. CSS precedence.</b> MapLibre's stylesheet sets <code>.maplibregl-map { position: relative }</code> outside any CSS layer. Tailwind 4 puts utilities in <code>@layer utilities</code>, and unlayered CSS always wins over layered CSS, so an <code>absolute inset-0</code> class on the map element is ignored and the map collapses to 0 px tall. <code>MapView</code> therefore positions a wrapper div and gives the map element <code>h-full w-full</code>.</p>
+</div>
+
+<h2 class="page-break">17. Design system</h2>
+<p>Full details, screenshots and a regeneration script are in <code>design/README.md</code>. In short: black and white controls on white cards floating over a light map, with blue reserved for the route.</p>
+<table>
+<tr><th>Token</th><th>Value</th><th>Use</th></tr>
+<tr><td>Ink</td><td>#0a0a0a</td><td>Primary button, pins, stop markers, selected label</td></tr>
+<tr><td>Route</td><td>#1d4ed8 / #93b4f5</td><td>Selected / alternative route</td></tr>
+<tr><td>Muted text</td><td>neutral-500</td><td>Secondary information</td></tr>
+<tr><td>Fuel OK / low</td><td>emerald-500 / red-500</td><td>Gauges; low means at or below the 10% reserve</td></tr>
+<tr><td>Radii</td><td>12px cards, 8px controls</td><td></td></tr>
+<tr><td>Type</td><td>Geist Sans, tabular numbers</td><td>Duration 30px; body 14–15px</td></tr>
+</table>
+<div class="two">
+<figure><img src="file:///Users/chuks/workspace/fueltrip/design/screenshots/desktop-2-plan-overview.png"><figcaption>Figure 2. Plan overview, desktop</figcaption></figure>
+<figure><img src="file:///Users/chuks/workspace/fueltrip/design/screenshots/desktop-3-stop-arrival-and-fuel-chart.png"><figcaption>Figure 3. Stop card, arrival and fuel chart</figcaption></figure>
+</div>
+<div class="two">
+<figure><img src="file:///Users/chuks/workspace/fueltrip/design/screenshots/desktop-1-trip-form.png"><figcaption>Figure 4. Trip form</figcaption></figure>
+<figure><img src="file:///Users/chuks/workspace/fueltrip/design/screenshots/mobile-2-plan-overview.png" style="max-height:95mm"><figcaption>Figure 5. Mobile plan overview</figcaption></figure>
+</div>
+
+<h2>18. Testing</h2>
+<p>Run with <code>npm test</code> (Vitest). 15 tests, all passing, in about 200 ms.</p>
+<table>
+<tr><th>File</th><th>What it proves</th></tr>
+<tr><td><code>planner.test.ts</code> (8)</td><td>No stops when the tank covers the trip · buys exactly enough to hit the arrival target · skips an expensive station when a cheaper one is reachable · fills up before a stretch of expensive stations (the worked example) · higher value of time never gives more stops or more extra minutes, and lower never costs more · avoids long detours when time matters · explains a gap longer than a full tank · rejects an arrival target bigger than the tank</td></tr>
+<tr><td><code>retailerFeeds.test.ts</code> (7)</td><td>BST and GMT timestamps · rejects junk dates · pence/pounds/string/nonsense price handling · keeps UK stations with prices and tidies brands · drops Gibraltar and priceless stations · stale feeds are excluded · de-duplication keeps the newest copy</td></tr>
+</table>
+<p>Also verified manually and in a browser: end-to-end plans through the API for petrol and diesel, all three preferences, and starting below the reserve; desktop and mobile layouts. <code>tsc --noEmit</code>, ESLint and <code>next build</code> are clean.</p>
+<h3>Gaps</h3>
+<ul>
+  <li>No tests for <code>geo.ts</code> (projection, simplification, <code>minutesAt</code>), <code>geocode.ts</code>, <code>routing.ts</code> or the API validators.</li>
+  <li>No component tests or automated browser tests. <code>design/shoot.mjs</code> already drives a full plan with Playwright and could become a smoke test.</li>
+  <li>No property-based tests for the planner (e.g. random routes: plan never breaks the reserve and always meets the target).</li>
+  <li>No CI yet. A GitHub Action running type-check, lint, tests and build would be cheap to add.</li>
+</ul>
+
+<h2>19. Development environment and tooling</h2>
+<ul>
+  <li><b>Node</b> is installed with <code>brew install node@22</code>, which Homebrew doesn't put on the PATH. Run <code>export PATH="/opt/homebrew/opt/node@22/bin:$PATH"</code> in each new shell (or add it to <code>~/.zshrc</code>).</li>
+  <li><b>Scripts:</b> <code>dev</code>, <code>build</code>, <code>start</code>, <code>lint</code>, <code>test</code>, <code>test:watch</code>, and <code>postinstall</code> (copies the MapLibre worker).</li>
+  <li><b>Port:</b> 3000 is used by an ssh tunnel on this machine, so <code>.claude/launch.json</code> runs the dev server on 3100.</li>
+  <li><b>Environment variables:</b> only <code>OSRM_URL</code> (optional). No secrets are needed yet.</li>
+  <li><b>Next.js 16</b> writes an <code>AGENTS.md</code> telling coding agents to read the bundled docs in <code>node_modules/next/dist/docs</code>, because APIs differ from older versions.</li>
+  <li><b>Design screenshots:</b> <code>npm i --no-save playwright-core &amp;&amp; node design/shoot.mjs</code> with the dev server running.</li>
+</ul>
+
+<h2>20. Performance</h2>
+<table>
+<tr><th>Step</th><th>Typical cost</th><th>Notes</th></tr>
+<tr><td>OSRM route (3 alternatives, full geometry)</td><td>0.5–0.8 s</td><td>Dominant cost; public server, no SLA</td></tr>
+<tr><td>Price feeds</td><td>~1–3 s cold, 0 when cached</td><td>Fetched in parallel with routing</td></tr>
+<tr><td>Corridor search (per route)</td><td>~10–30 ms</td><td>~2,300 stations × ~5,000 segments after bbox filter</td></tr>
+<tr><td>Planner (per route)</td><td>&lt; 10 ms</td><td>~70 candidates</td></tr>
+<tr><td>Response size</td><td>~40 KB</td><td>Thanks to 15 m geometry simplification</td></tr>
+</table>
+<p>Scaling notes: the corridor search is <i>O(stations × segments)</i> after the bounding-box filter. With Fuel Finder's ~8,000 stations this is still fine, but a spatial index (e.g. a grid or R-tree built once per cache refresh) would make it independent of station count.</p>
+
+<h2>21. Security and privacy</h2>
+<ul>
+  <li><b>Input validation</b> on every API field, with range checks. Unknown preferences fall back to Balanced.</li>
+  <li><b>No user accounts or personal data are stored.</b> Car settings live only in the user's browser. Trip endpoints are sent to OSRM, postcodes.io and Photon in order to plan; the privacy policy will need to say so.</li>
+  <li><b>Geolocation</b> is only requested when the user presses the locate button.</li>
+  <li><b>Outbound requests</b> go only to a fixed list of hosts in code; user input never chooses a URL, so there's no SSRF risk.</li>
+  <li><b>HTML in map markers</b> is built with <code>innerHTML</code> from values we format ourselves (numbers and prices), not from feed text. Keep it that way, or switch to <code>textContent</code>, if brand names are ever added to markers.</li>
+  <li><b>Not yet done:</b> rate limiting on both endpoints (they fan out to third parties, so abuse would hurt their fair-use limits), security headers, and dependency scanning in CI.</li>
+  <li><b>Licensing:</b> map data is ODbL (OpenStreetMap) and must stay attributed; the map already shows the attribution.</li>
+</ul>
+
+<h2>22. Limitations and risks</h2>
+<table>
+<tr><th>Limitation</th><th>Impact</th><th>Mitigation</th><th>Issue</th></tr>
+<tr><td>Station coverage ~2,300 of ~8,000</td><td>Misses cheaper stations; may report "no stations" on sparse roads</td><td>Fuel Finder API</td><td>#1</td></tr>
+<tr><td>Detours estimated from straight-line distance</td><td>A station under a motorway bridge looks 1 min away when it's 10</td><td>OSRM <code>table</code> for real detour times</td><td>#2</td></tr>
+<tr><td>Free public services</td><td>Rate limits, outages, no SLA</td><td>Self-host OSRM, cache geocoding, rate-limit</td><td>#3</td></tr>
+<tr><td>Flat mpg</td><td>Motorway driving uses more; plans may run close to the reserve</td><td>Speed-based consumption, safety margin</td><td>#4</td></tr>
+<tr><td>Generic vehicle presets</td><td>Users guess tank size and mpg</td><td>Make/model or registration lookup</td><td>#5</td></tr>
+<tr><td>Map doesn't refit on resize</td><td>Route can end up off-screen</td><td>ResizeObserver</td><td>#6</td></tr>
+<tr><td>Opening hours ignored</td><td>May route to a closed station at night</td><td>Fuel Finder hours; warn at ETA</td><td>#14</td></tr>
+<tr><td>Per-process cache</td><td>Cold starts refetch feeds on serverless hosts</td><td>Shared cache or scheduled ingestion</td><td>#3</td></tr>
+<tr><td>Feed timestamps treated as whole-feed</td><td>A feed updated today may contain individual prices that changed days ago</td><td>Fuel Finder gives per-price timestamps</td><td>#1</td></tr>
+</table>
+
+<h2>23. Roadmap</h2>
+<p>Tracked as GitHub issues on <code>jessedoka/fueltrip</code>.</p>
+<h3>Engineering</h3>
+<ul>
+  <li><b>#1</b> Fuel Finder API as a station source · <b>#2</b> real detour times · <b>#3</b> move off public services · <b>#4</b> realistic fuel use · <b>#5</b> make/model lookup · <b>#6</b> map refit on resize · <b>#7</b> feature ideas backlog</li>
+</ul>
+<h3>Growth</h3>
+<ul>
+  <li><b>#8</b> show the saving on every plan · <b>#9</b> commute mode and price alerts · <b>#10</b> send to Google Maps / Waze / Apple Maps · <b>#11</b> mobile-first PWA · <b>#12</b> SEO route and station pages · <b>#13</b> shareable trip links · <b>#14</b> price accuracy and opening hours · <b>#15</b> E5-only and big-vehicle options · <b>#16</b> launch plan · <b>#17</b> monetisation</li>
+</ul>
+<h3>Newly added</h3>
+<ul>
+  <li><b>#18</b> vehicle lookup from UK registration number · <b>#19</b> fuel memberships (starting with Costco)</li>
+</ul>
+<p>Suggested order: <b>#1 → #8 → #10 → #11 → #16</b>. Full coverage first, then the savings hook, then the handoff to navigation and a good phone experience, then launch to one niche.</p>
+<h3>Target architecture after #1 and #3</h3>
+<ul>
+  <li>A scheduled job (every 15–30 minutes) pulls Fuel Finder and the retailer feeds into Postgres + PostGIS, keeping price history (which also enables price-trend features).</li>
+  <li>Corridor search becomes a PostGIS <code>ST_DWithin</code> query against the route line.</li>
+  <li>Self-hosted OSRM (GB extract, ~1 GB RAM) or a paid routing API.</li>
+  <li>The planner stays a pure function; only its inputs change.</li>
+</ul>
+
+<h3>Future stage: Australia and offline caravan travel</h3>
+<p>Australia is a strong second market. Many people tow a caravan around the whole country (the "big lap"), stations can be 200 km+ apart, and there is often no mobile signal. There, fuel planning is a safety question, not just a price one. Target: a working prototype for the author's own trip in about September 2027.</p>
+<table>
+<tr><th>Area</th><th>What's needed</th></tr>
+<tr><td>Price data</td><td>One adapter per region: NSW/ACT FuelCheck API, FuelCheck TAS, WA FuelWatch (includes next-day prices), NT MyFuel. QLD and SA data comes through approved data providers (e.g. Informed Sources), so apply early. Victoria recently introduced mandatory reporting, so check how to get API access.</td></tr>
+<tr><td>Offline use</td><td>Build on the PWA (#11). Users download a <b>route corridor</b> (map tiles in a compact format such as PMTiles, plus stations, opening hours and latest prices, about 50 km either side of the route) into IndexedDB while they have signal. The plan works offline, and rerouting within the downloaded corridor is a stretch goal.</td></tr>
+<tr><td>Stale prices</td><td>When offline, show "prices as of …" and focus on the things that change less: where fuel is, how far apart stations are, and whether they'll be open when you arrive. Refresh when signal returns.</td></tr>
+<tr><td>Caravan features</td><td>Towing-aware consumption (typically +30–50%), a minimum safety buffer in the tank, "last fuel for N km" warnings, and filters for diesel, room for a caravan and 24h/card-operated pumps.</td></tr>
+<tr><td>Localisation</td><td>Fuel types set per country (E10, U91, U95, U98, diesel, premium diesel, LPG), several state timezones, and local wording.</td></tr>
+</table>
+<div class="note"><b>Decision to make now:</b> keep price sources pluggable and fuel types configurable per country, and choose a map setup that can serve tiles offline. That way Australia and offline support can be added later without a rewrite.</div>
+
+<h2>24. Open issues</h2>
+<p>All 19 issues open on <code>jessedoka/fueltrip</code> as of 29 September 2026.</p>
+<table>
+<tr><th>#</th><th>Issue</th><th>Type</th><th>What it addresses</th></tr>
+<tr><td>#1</td><td>Add the Fuel Finder API as a station source</td><td>Enhancement</td><td>Coverage is ~2,300 of ~8,000 forecourts; Fuel Finder adds the rest plus per-price timestamps and opening hours.</td></tr>
+<tr><td>#2</td><td>Use real detour times for shortlisted stops</td><td>Enhancement</td><td>Straight-line detour estimates mislead near motorways; use the OSRM <code>table</code> service on the shortlist.</td></tr>
+<tr><td>#3</td><td>Move off public routing and geocoding services</td><td>Enhancement</td><td>Self-host OSRM, cache geocoding, own tiles, add rate limiting before launch.</td></tr>
+<tr><td>#4</td><td>Model fuel use more realistically</td><td>Enhancement</td><td>Speed-based consumption per route segment instead of one flat mpg.</td></tr>
+<tr><td>#5</td><td>Look up tank size and mpg by make and model</td><td>Enhancement</td><td>Replace generic presets with real vehicle data.</td></tr>
+<tr><td>#6</td><td>Re-fit the map when the window resizes</td><td>Bug</td><td>Route can end up off-screen; fix with a ResizeObserver.</td></tr>
+<tr><td>#7</td><td>Feature ideas backlog</td><td>Enhancement</td><td>Parking lot for ideas to split out later.</td></tr>
+<tr><td>#8</td><td>Show the saving on every plan</td><td>Growth</td><td>A clear “You’d save £X” against a naive baseline plan.</td></tr>
+<tr><td>#9</td><td>Commute mode and price alerts</td><td>Growth</td><td>Saved routes and price-drop alerts to build a weekly habit.</td></tr>
+<tr><td>#10</td><td>Send the route to Google Maps / Waze / Apple Maps</td><td>Growth</td><td>Hand off navigation with stops as waypoints.</td></tr>
+<tr><td>#11</td><td>Mobile-first PWA</td><td>Growth</td><td>Manifest, bottom-sheet layout, offline last plan.</td></tr>
+<tr><td>#12</td><td>SEO route and station pages</td><td>Growth</td><td>Pages generated from our data for common searches.</td></tr>
+<tr><td>#13</td><td>Shareable trip links</td><td>Growth</td><td>Plan inputs in the URL plus a preview image.</td></tr>
+<tr><td>#14</td><td>Price accuracy: report wrong price, opening hours</td><td>Growth</td><td>User reports and closed-at-ETA warnings to protect trust.</td></tr>
+<tr><td>#15</td><td>E5-only and big-vehicle options</td><td>Growth</td><td>Features for the first launch niches.</td></tr>
+<tr><td>#16</td><td>Launch plan: first 100 users</td><td>Growth</td><td>Pick one niche and go where those drivers already are.</td></tr>
+<tr><td>#17</td><td>Monetisation (later)</td><td>Growth</td><td>Pro tier, fleet accounts, careful affiliates.</td></tr>
+<tr><td>#18</td><td>Vehicle lookup from UK registration number</td><td>Enhancement</td><td>DVLA Vehicle Enquiry API to auto-fill fuel type and engine size.</td></tr>
+<tr><td>#19</td><td>Support fuel memberships (starting with Costco)</td><td>Enhancement</td><td>Include members-only stations for drivers who hold the membership.</td></tr>
+</table>
+
+<h2>25. Protecting the product</h2>
+<p>A feature like “route plus fuel stops” can't be owned, and competitors can copy it. The defence is to make FuelTrip's version hard to match and not worth copying.</p>
+<h3>Moats that work</h3>
+<ul>
+  <li><b>Data.</b> Raw UK prices are open to everyone. What's defensible is how we clean, validate and fill gaps in that data and how fresh we keep it (#1, #14), plus data only we collect: fill-up logs that give real-world mpg by make, model and engine (#4, #5, #18), and station details like HGV access, AdBlue, hours and pumps out of order. This grows daily and can't be copied on day one.</li>
+  <li><b>Habit and distribution.</b> Be the default app before a long drive. Saved vehicles, trip history, favourites and price alerts give people reasons to stay (#9, #11, #13).</li>
+  <li><b>B2B / API.</b> Chargetrip earns most of its money from an API sold to car makers and fleets. A routing API for fleets, leasing firms and other apps makes switching away from us expensive for them (#17).</li>
+  <li><b>Speed and focus.</b> A small team that ships weekly for UK drivers out-iterates big apps for which this is a side feature.</li>
+</ul>
+<h3>Technical protection</h3>
+<ul>
+  <li>Keep the planner and enriched data <b>server-side</b> (route handlers). Anyone can read the client bundle.</li>
+  <li>Rate-limit and authenticate the API, return only what the UI needs, and watch for scraping (#3).</li>
+  <li>Seed a few canary records so we can prove it if someone copies the dataset.</li>
+</ul>
+<h3>Legal protection (UK; not legal advice)</h3>
+<ul>
+  <li><b>Trademark</b> “FuelTrip” and the logo with the UKIPO (from ~£170). Cheap and worth doing early.</li>
+  <li><b>Copyright and database right</b> protect our code and our enriched dataset against wholesale copying.</li>
+  <li><b>Terms of service</b> that ban scraping and reverse engineering.</li>
+  <li><b>Patents</b> are unlikely to be worthwhile: software patents are hard to get in the UK and EU, and there's likely prior art.</li>
+  <li><b>IP assignment and NDAs</b> with contractors and co-founders.</li>
+</ul>
+<div class="note"><b>Priority:</b> start the data flywheel early (fill-up logging, price and station reports), keep the core server-side, register the trademark once the name is final, then move toward an API or fleet offering.</div>
+
+<h2>26. Appendix: tunable constants</h2>
+<table>
+<tr><th>Constant</th><th>Value</th><th>File</th><th>Meaning</th></tr>
+<tr><td><code>RESERVE_PCT</code></td><td>10%</td><td>vehicles.ts</td><td>Minimum fuel on arrival at any stop</td></tr>
+<tr><td><code>CORRIDOR_KM</code></td><td>2.5 km</td><td>tripPlan.ts</td><td>Max distance from route for a candidate</td></tr>
+<tr><td><code>ROAD_FACTOR</code></td><td>1.3</td><td>tripPlan.ts</td><td>Road vs straight-line distance</td></tr>
+<tr><td><code>DETOUR_SPEED_KMH</code></td><td>40</td><td>tripPlan.ts</td><td>Assumed speed off the main route</td></tr>
+<tr><td><code>BIN_KM</code> / <code>PER_BIN</code></td><td>5 km / 3</td><td>tripPlan.ts</td><td>Candidate thinning</td></tr>
+<tr><td><code>PENCE_PER_MIN</code></td><td>3 / 20 / 300</td><td>tripPlan.ts</td><td>Cheapest / Balanced / Fastest</td></tr>
+<tr><td><code>stopOverheadMin</code></td><td>5 min</td><td>planner.ts</td><td>Pull in, pay, pull out</td></tr>
+<tr><td><code>pumpLPerMin</code></td><td>30 L/min</td><td>planner.ts</td><td>Pump flow rate</td></tr>
+<tr><td><code>MIN_PURCHASE_L</code></td><td>1 L</td><td>planner.ts</td><td>Smallest purchase that counts as a stop</td></tr>
+<tr><td><code>MAX_FEED_AGE_DAYS</code></td><td>7</td><td>retailerFeeds.ts</td><td>Older feeds are ignored</td></tr>
+<tr><td><code>CACHE_TTL_MS</code></td><td>30 min</td><td>retailerFeeds.ts</td><td>Feed cache lifetime</td></tr>
+<tr><td>Simplify tolerance</td><td>15 m</td><td>tripPlan.ts</td><td>Geometry sent to the browser</td></tr>
+<tr><td>Geocode debounce</td><td>250 ms</td><td>PlaceInput.tsx</td><td>Wait after typing before searching</td></tr>
+</table>
+
+</body>
+</html>

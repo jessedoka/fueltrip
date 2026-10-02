@@ -8,9 +8,9 @@ import { MAX_FEED_AGE_DAYS, normalisePrice, type FeedResult } from "./retailerFe
  * mapToStation() below drops them — we don't support those grades yet.
  */
 const GRADE_BY_FUEL_TYPE: Record<string, FuelGrade> = {
-  E10: "E10",
-  E5: "E5",
-  B7_STANDARD: "B7",
+	E10: "E10",
+	E5: "E5",
+	B7_STANDARD: "B7",
 };
 
 /**
@@ -27,24 +27,24 @@ const GRADE_BY_FUEL_TYPE: Record<string, FuelGrade> = {
  * seen its actual contents, so field access below is defensive.
  */
 interface RawPfsStation {
-  node_id?: string;
-  trading_name?: string;
-  brand_name?: string;
-  permanent_closure?: boolean;
-  location?: {
-    latitude?: number | string;
-    longitude?: number | string;
-    address_line_1?: string;
-    address_line_2?: string;
-    city?: string;
-    postcode?: string;
-  };
+	node_id?: string;
+	trading_name?: string;
+	brand_name?: string;
+	permanent_closure?: boolean;
+	location?: {
+		latitude?: number | string;
+		longitude?: number | string;
+		address_line_1?: string;
+		address_line_2?: string;
+		city?: string;
+		postcode?: string;
+	};
 }
 
 /** One row from the /api/v1/pfs/fuel-prices endpoint. */
 interface RawPfsPrices {
-  node_id?: string;
-  fuel_prices?: { fuel_type?: string; price?: number | string; price_last_updated?: string }[];
+	node_id?: string;
+	fuel_prices?: { fuel_type?: string; price?: number | string; price_last_updated?: string }[];
 }
 
 // Confirmed from the "Production server" field on the API docs page for
@@ -73,37 +73,37 @@ let tokenInflight: Promise<string> | null = null;
  * or FUEL_FINDER_CLIENT_SECRET (see .env.local.example) aren't set.
  */
 async function getAccessToken(): Promise<string> {
-  if (tokenCache && Date.now() < tokenCache.expiresAt) return tokenCache.token;
-  tokenInflight ??= requestAccessToken().finally(() => {
-    tokenInflight = null;
-  });
-  return tokenInflight;
+	if (tokenCache && Date.now() < tokenCache.expiresAt) return tokenCache.token;
+	tokenInflight ??= requestAccessToken().finally(() => {
+		tokenInflight = null;
+	});
+	return tokenInflight;
 }
 
 async function requestAccessToken(): Promise<string> {
-  const clientId = process.env.FUEL_FINDER_CLIENT_ID;
-  const clientSecret = process.env.FUEL_FINDER_CLIENT_SECRET;
-  if (!clientId || !clientSecret) {
-    throw new Error("FUEL_FINDER_CLIENT_ID / FUEL_FINDER_CLIENT_SECRET are not set (see .env.local.example)");
-  }
+	const clientId = process.env.FUEL_FINDER_CLIENT_ID;
+	const clientSecret = process.env.FUEL_FINDER_CLIENT_SECRET;
+	if (!clientId || !clientSecret) {
+		throw new Error("FUEL_FINDER_CLIENT_ID / FUEL_FINDER_CLIENT_SECRET are not set (see .env.local.example)");
+	}
 
-  const res = await fetch(TOKEN_URL, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ client_id: clientId, client_secret: clientSecret }),
-    signal: AbortSignal.timeout(12_000),
-  });
-  if (!res.ok) throw new Error(`Fuel Finder token request failed: HTTP ${res.status}`);
+	const res = await fetch(TOKEN_URL, {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({ client_id: clientId, client_secret: clientSecret }),
+		signal: AbortSignal.timeout(12_000),
+	});
+	if (!res.ok) throw new Error(`Fuel Finder token request failed: HTTP ${res.status}`);
 
-  // Response is wrapped: { success, data: { access_token, expires_in, ... }, message }.
-  // There's also a refresh_token (48hr) and a /oauth/regenerate_secret_token
-  // endpoint, but since our access token (1hr) already outlives our 30-minute
-  // station cache, we just re-run this instead of adding a refresh-token path.
-  const body = (await res.json()) as { data: { access_token: string; expires_in: number } };
-  // Refresh a bit early (60s margin) so we never fire a request with a token
-  // that expires mid-flight.
-  tokenCache = { token: body.data.access_token, expiresAt: Date.now() + (body.data.expires_in - 60) * 1000 };
-  return tokenCache.token;
+	// Response is wrapped: { success, data: { access_token, expires_in, ... }, message }.
+	// There's also a refresh_token (48hr) and a /oauth/regenerate_secret_token
+	// endpoint, but since our access token (1hr) already outlives our 30-minute
+	// station cache, we just re-run this instead of adding a refresh-token path.
+	const body = (await res.json()) as { data: { access_token: string; expires_in: number } };
+	// Refresh a bit early (60s margin) so we never fire a request with a token
+	// that expires mid-flight.
+	tokenCache = { token: body.data.access_token, expiresAt: Date.now() + (body.data.expires_in - 60) * 1000 };
+	return tokenCache.token;
 }
 
 /** Highest number of pages we'll ever fetch for one source, so a bug in the
@@ -116,15 +116,15 @@ const MAX_PAGES = 500;
  * once batches run out, it 404s on the first batch number past the end.
  */
 async function getPage<T>(path: string, batch: number): Promise<T[]> {
-  const token = await getAccessToken();
-  const res = await fetch(`${API_BASE}${path}?batch-number=${batch}`, {
-    headers: { authorization: `Bearer ${token}`, accept: "application/json" },
-    signal: AbortSignal.timeout(12_000),
-    cache: "no-store",
-  });
-  if (res.status === 404) return [];
-  if (!res.ok) throw new Error(`Fuel Finder request to ${path} (batch ${batch}) failed: HTTP ${res.status}`);
-  return res.json() as Promise<T[]>;
+	const token = await getAccessToken();
+	const res = await fetch(`${API_BASE}${path}?batch-number=${batch}`, {
+		headers: { authorization: `Bearer ${token}`, accept: "application/json" },
+		signal: AbortSignal.timeout(12_000),
+		cache: "no-store",
+	});
+	if (res.status === 404) return [];
+	if (!res.ok) throw new Error(`Fuel Finder request to ${path} (batch ${batch}) failed: HTTP ${res.status}`);
+	return res.json() as Promise<T[]>;
 }
 
 /**
@@ -133,25 +133,25 @@ async function getPage<T>(path: string, batch: number): Promise<T[]> {
  * This fetches batch 1, 2, 3... and stops at the first empty (or 404) page.
  */
 async function getAllPages<T>(path: string): Promise<T[]> {
-  const all: T[] = [];
-  for (let batch = 1; batch <= MAX_PAGES; batch++) {
-    const page = await getPage<T>(path, batch);
-    if (page.length === 0) break;
-    all.push(...page);
-  }
-  return all;
+	const all: T[] = [];
+	for (let batch = 1; batch <= MAX_PAGES; batch++) {
+		const page = await getPage<T>(path, batch);
+		if (page.length === 0) break;
+		all.push(...page);
+	}
+	return all;
 }
 
 /** Station metadata for every UK forecourt, from /api/v1/pfs (confirmed:
  *  batch-number required, up to 500 forecourts per page). */
 async function fetchPfsStations(): Promise<RawPfsStation[]> {
-  return getAllPages<RawPfsStation>("/pfs");
+	return getAllPages<RawPfsStation>("/pfs");
 }
 
 /** Current fuel prices for every UK forecourt, from /api/v1/pfs/fuel-prices
  *  (confirmed: batch-number required, bare JSON array response). */
 async function fetchPfsPrices(): Promise<RawPfsPrices[]> {
-  return getAllPages<RawPfsPrices>("/pfs/fuel-prices");
+	return getAllPages<RawPfsPrices>("/pfs/fuel-prices");
 }
 
 /**
@@ -168,47 +168,47 @@ async function fetchPfsPrices(): Promise<RawPfsPrices[]> {
  * retailerFeeds.ts uses, rather than trusting the station as a whole.
  */
 function mapToStation(station: RawPfsStation, priceRows: RawPfsPrices["fuel_prices"], now = new Date()): Station | null {
-  if (!station.node_id || station.permanent_closure) return null;
+	if (!station.node_id || station.permanent_closure) return null;
 
-  // location's actual contents are unconfirmed (the docs example collapsed
-  // it), so this reads it defensively rather than assuming the field names.
-  const loc = station.location ?? {};
-  const lat = Number(loc.latitude);
-  const lng = Number(loc.longitude);
-  if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < 49.8 || lat > 61 || lng < -8.7 || lng > 2) {
-    return null;
-  }
+	// location's actual contents are unconfirmed (the docs example collapsed
+	// it), so this reads it defensively rather than assuming the field names.
+	const loc = station.location ?? {};
+	const lat = Number(loc.latitude);
+	const lng = Number(loc.longitude);
+	if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < 49.8 || lat > 61 || lng < -8.7 || lng > 2) {
+		return null;
+	}
 
-  const maxAgeMs = MAX_FEED_AGE_DAYS * 86_400_000;
-  const prices: Station["prices"] = {};
-  let newestUpdate = "";
-  for (const row of priceRows ?? []) {
-    const grade = row.fuel_type ? GRADE_BY_FUEL_TYPE[row.fuel_type] : undefined;
-    if (!grade) continue;
-    const p = normalisePrice(row.price);
-    if (p == null) continue;
-    const updated = row.price_last_updated ? Date.parse(row.price_last_updated) : NaN;
-    if (!Number.isFinite(updated) || now.getTime() - updated > maxAgeMs) continue;
-    prices[grade] = p;
-    if (row.price_last_updated! > newestUpdate) newestUpdate = row.price_last_updated!;
-  }
-  if (Object.keys(prices).length === 0) return null;
+	const maxAgeMs = MAX_FEED_AGE_DAYS * 86_400_000;
+	const prices: Station["prices"] = {};
+	let newestUpdate = "";
+	for (const row of priceRows ?? []) {
+		const grade = row.fuel_type ? GRADE_BY_FUEL_TYPE[row.fuel_type] : undefined;
+		if (!grade) continue;
+		const p = normalisePrice(row.price);
+		if (p == null) continue;
+		const updated = row.price_last_updated ? Date.parse(row.price_last_updated) : NaN;
+		if (!Number.isFinite(updated) || now.getTime() - updated > maxAgeMs) continue;
+		prices[grade] = p;
+		if (row.price_last_updated! > newestUpdate) newestUpdate = row.price_last_updated!;
+	}
+	if (Object.keys(prices).length === 0) return null;
 
-  const address = [loc.address_line_1, loc.address_line_2, loc.city].filter(Boolean).join(", ");
-  return {
-    id: `Fuel Finder:${station.node_id}`,
-    // brand_name is the chain (e.g. "Shell"); trading_name is the specific
-    // site's own name (e.g. "FORECOURT 4") and is a poor fallback, but better
-    // than nothing if a station has no brand_name set.
-    brand: station.brand_name ?? station.trading_name ?? "Unknown",
-    address,
-    postcode: loc.postcode ?? "",
-    lat,
-    lng,
-    prices,
-    updatedAt: newestUpdate,
-    source: "Fuel Finder",
-  };
+	const address = [loc.address_line_1, loc.address_line_2, loc.city].filter(Boolean).join(", ");
+	return {
+		id: `Fuel Finder:${station.node_id}`,
+		// brand_name is the chain (e.g. "Shell"); trading_name is the specific
+		// site's own name (e.g. "FORECOURT 4") and is a poor fallback, but better
+		// than nothing if a station has no brand_name set.
+		brand: station.brand_name ?? station.trading_name ?? "Unknown",
+		address,
+		postcode: loc.postcode ?? "",
+		lat,
+		lng,
+		prices,
+		updatedAt: newestUpdate,
+		source: "Fuel Finder",
+	};
 }
 
 const CACHE_TTL_MS = 30 * 60 * 1000;
@@ -221,33 +221,33 @@ let inflight: Promise<FeedResult> | null = null;
  * tripPlan.ts can call this one alongside that one.
  */
 export async function loadFuelFinderStations(now = new Date()): Promise<FeedResult> {
-  if (cache && Date.now() - cache.at < CACHE_TTL_MS) return cache.result;
+	if (cache && Date.now() - cache.at < CACHE_TTL_MS) return cache.result;
 
-  inflight ??= (async (): Promise<FeedResult> => {
-    try {
-      const [stations, prices] = await Promise.all([fetchPfsStations(), fetchPfsPrices()]);
-      const pricesByNode = new Map(prices.map((p) => [p.node_id, p.fuel_prices]));
+	inflight ??= (async (): Promise<FeedResult> => {
+		try {
+			const [stations, prices] = await Promise.all([fetchPfsStations(), fetchPfsPrices()]);
+			const pricesByNode = new Map(prices.map((p) => [p.node_id, p.fuel_prices]));
 
-      const mapped: Station[] = [];
-      let newestOverall = "";
-      for (const s of stations) {
-        const station = mapToStation(s, pricesByNode.get(s.node_id), now);
-        if (!station) continue;
-        mapped.push(station);
-        if (station.updatedAt > newestOverall) newestOverall = station.updatedAt;
-      }
-      return { source: "Fuel Finder", updatedAt: newestOverall || null, stations: mapped };
-    } catch (err) {
-      return { source: "Fuel Finder", updatedAt: null, stations: [], error: (err as Error).message };
-    }
-  })()
-    .then((result) => {
-      cache = { at: Date.now(), result };
-      return result;
-    })
-    .finally(() => {
-      inflight = null;
-    });
+			const mapped: Station[] = [];
+			let newestOverall = "";
+			for (const s of stations) {
+				const station = mapToStation(s, pricesByNode.get(s.node_id), now);
+				if (!station) continue;
+				mapped.push(station);
+				if (station.updatedAt > newestOverall) newestOverall = station.updatedAt;
+			}
+			return { source: "Fuel Finder", updatedAt: newestOverall || null, stations: mapped };
+		} catch (err) {
+			return { source: "Fuel Finder", updatedAt: null, stations: [], error: (err as Error).message };
+		}
+	})()
+		.then((result) => {
+			cache = { at: Date.now(), result };
+			return result;
+		})
+		.finally(() => {
+			inflight = null;
+		});
 
-  return inflight;
+	return inflight;
 }
