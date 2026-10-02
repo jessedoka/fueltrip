@@ -1,6 +1,6 @@
 import { bbox, minutesAt, projectOntoLine, simplifyLine } from "./geo";
 import { planStops, type Candidate } from "./planner";
-import { getRoutes, type RoadRoute } from "./routing";
+import { getRoutes, getDetours, type RoadRoute } from "./routing";
 import { loadFuelFinderStations } from "./stations/fuelfinder";
 import { freshStations, loadRetailerFeeds } from "./stations/retailerFeeds";
 import type {
@@ -23,6 +23,7 @@ const DETOUR_SPEED_KMH = 40;
 /** Keep the best few stations per stretch of road so the planner stays fast. */
 const BIN_KM = 5;
 const PER_BIN = 3;
+const MAX_DETOUR_MIN = 15; 
 
 /** What a minute of the driver's time is worth for each preference, in pence. */
 export const PENCE_PER_MIN: Record<Preference, number> = {
@@ -52,7 +53,7 @@ export async function planTrip(req: PlanRequest): Promise<PlanResponse> {
 		warnings.push(`You're starting at ${req.startFuelPct}%, below the ${RESERVE_PCT}% reserve. Refuel soon.`);
 	}
 
-	const options = routes.map((route) => planRoute(route, stations, req));
+	const options = await Promise.all(routes.map((route) => planRoute(route, stations, req)));
 	const vot = PENCE_PER_MIN[req.preference];
 	const score = (r: RouteOption) =>
 		r.plan.feasible ? r.plan.fuelCostPence + vot * r.plan.durationMin : Infinity;
@@ -71,11 +72,11 @@ export async function planTrip(req: PlanRequest): Promise<PlanResponse> {
 	};
 }
 
-function planRoute(route: RoadRoute, stations: Station[], req: PlanRequest): RouteOption {
+async function planRoute(route: RoadRoute, stations: Station[], req: PlanRequest): Promise<RouteOption> {
 	const { vehicle } = req;
 	const lPerKm = litresPerKm(vehicle.mpg);
 	const tankL = vehicle.tankLitres;
-	const corridor = stationsAlongRoute(route, stations, gradesFor(vehicle.fuel));
+	const corridor = await stationsAlongRoute(route, stations, gradesFor(vehicle.fuel));
 
 	const result = planStops({
 		routeKm: route.distanceKm,
@@ -124,13 +125,13 @@ function planRoute(route: RoadRoute, stations: Station[], req: PlanRequest): Rou
 		arrivalFuelPct: result.feasible ? pct(result.arriveDestL) : startPct - pct(route.distanceKm * lPerKm),
 		profile: result.feasible
 			? [
-					{ km: 0, pct: startPct },
-					...stops.flatMap((s) => [
-						{ km: s.kmAlong, pct: s.arriveFuelPct },
-						{ km: s.kmAlong, pct: s.departFuelPct },
-					]),
-					{ km: route.distanceKm, pct: pct(result.arriveDestL) },
-				]
+				{ km: 0, pct: startPct },
+				...stops.flatMap((s) => [
+					{ km: s.kmAlong, pct: s.arriveFuelPct },
+					{ km: s.kmAlong, pct: s.departFuelPct },
+				]),
+				{ km: route.distanceKm, pct: pct(result.arriveDestL) },
+			]
 			: [],
 	};
 
@@ -144,11 +145,7 @@ function planRoute(route: RoadRoute, stations: Station[], req: PlanRequest): Rou
 	};
 }
 
-export function stationsAlongRoute(
-	route: RoadRoute,
-	stations: Station[],
-	grades: FuelGrade[],
-): CorridorStation[] {
+export async function stationsAlongRoute( route: RoadRoute, stations: Station[], grades: FuelGrade[], ): Promise<CorridorStation[]> {
 	const [minLng, minLat, maxLng, maxLat] = bbox(route.line.coords, CORRIDOR_KM);
 	const bins = new Map<number, CorridorStation[]>();
 
@@ -180,7 +177,18 @@ export function stationsAlongRoute(
 	}
 
 	const rank = (c: CorridorStation) => c.candidate.pricePpl + c.candidate.detourMin * 2;
-	return [...bins.values()]
-		.flatMap((list) => list.sort((a, b) => rank(a) - rank(b)).slice(0, PER_BIN))
+	const shortlist = [...bins.values()].flatMap((list) => list.sort((a, b) => rank(a) - rank(b)).slice(0, PER_BIN));
+
+	// Swap the ruler guess for real road numbers. If OSRM fails, keep the guess.
+	const real = await getDetours(
+		route.line,
+		shortlist.map((c) => ({ lng: c.station.lng, lat: c.station.lat, kmAlong: c.candidate.kmAlong })),
+	);
+	return shortlist
+		.map((c, i) => {
+			if (real[i]) Object.assign(c.candidate, real[i]);   // sets detourMin and detourKm
+			return c;
+		})
+		.filter((c) => c.candidate.detourMin <= MAX_DETOUR_MIN)
 		.sort((a, b) => a.candidate.kmAlong - b.candidate.kmAlong);
 }

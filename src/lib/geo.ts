@@ -124,6 +124,24 @@ export function simplifyLine(coords: LngLat[], toleranceKm: number): LngLat[] {
 	return coords.filter((_, i) => keep[i]);
 }
 
+export function pointAt(line: MeasuredLine, km: number): LngLat {
+	const { coords, cumKm } = line;
+	const last = cumKm.length - 1;
+	if (km <= 0) return coords[0];
+	if (km >= cumKm[last]) return coords[last];
+	let lo = 0, hi = last;
+	while (hi - lo > 1) {
+		const mid = (lo + hi) >> 1;
+		if (cumKm[mid] <= km) lo = mid; else hi = mid;
+	}
+	const span = cumKm[hi] - cumKm[lo];
+	const t = span === 0 ? 0 : (km - cumKm[lo]) / span;
+	return [
+		coords[lo][0] + t * (coords[hi][0] - coords[lo][0]),
+		coords[lo][1] + t * (coords[hi][1] - coords[lo][1]),
+	];
+}
+
 export function bbox(coords: LngLat[], padKm = 0): [number, number, number, number] {
 	let minLng = Infinity;
 	let minLat = Infinity;
