@@ -3,8 +3,11 @@ import type { Place } from "./types";
 /**
  * UK postcodes resolve through postcodes.io (free, exact). Everything else goes to
  * Photon, an OpenStreetMap geocoder, biased to Great Britain. Both are public
- * services; add caching or self-host before real traffic.
+ * services, so results are cached in memory; set POSTCODES_URL / PHOTON_URL to
+ * point at self-hosted instances.
  */
+const POSTCODES_URL = process.env.POSTCODES_URL || "https://api.postcodes.io";
+const PHOTON_URL = process.env.PHOTON_URL || "https://photon.komoot.io";
 
 const FULL_POSTCODE = /\b([A-Z]{1,2}\d[A-Z\d]?)\s*(\d[A-Z]{2})\b/i;
 const PARTIAL_POSTCODE = /^[A-Z]{1,2}\d[A-Z\d]?(\s*\d[A-Z]?)?$/i;
@@ -18,7 +21,26 @@ interface PostcodeResult {
 	admin_ward?: string | null;
 }
 
+const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+const CACHE_MAX = 5000;
+const cache = new Map<string, { at: number; places: Place[] }>();
+
 export async function searchPlaces(query: string, limit = 6): Promise<Place[]> {
+	const key = `${limit}:${query.trim().toLowerCase().replace(/\s+/g, " ")}`;
+	const hit = cache.get(key);
+	if (hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.places;
+
+	const places = await searchUncached(query, limit);
+	// An empty result can mean the upstream failed, so don't remember it.
+	if (places.length) {
+		cache.delete(key);
+		if (cache.size >= CACHE_MAX) cache.delete(cache.keys().next().value!);
+		cache.set(key, { at: Date.now(), places });
+	}
+	return places;
+}
+
+async function searchUncached(query: string, limit: number): Promise<Place[]> {
 	const q = query.trim();
 	if (q.length < 2) return [];
 
@@ -42,7 +64,7 @@ export async function searchPlaces(query: string, limit = 6): Promise<Place[]> {
 }
 
 async function lookupPostcode(postcode: string): Promise<Place | null> {
-	const res = await fetch(`https://api.postcodes.io/postcodes/${encodeURIComponent(postcode)}`, {
+	const res = await fetch(`${POSTCODES_URL}/postcodes/${encodeURIComponent(postcode)}`, {
 		headers: UA,
 		signal: AbortSignal.timeout(8_000),
 	});
@@ -53,14 +75,14 @@ async function lookupPostcode(postcode: string): Promise<Place | null> {
 
 async function postcodeAutocomplete(q: string, limit: number): Promise<Place[]> {
 	const res = await fetch(
-		`https://api.postcodes.io/postcodes/${encodeURIComponent(q)}/autocomplete?limit=${limit}`,
+		`${POSTCODES_URL}/postcodes/${encodeURIComponent(q)}/autocomplete?limit=${limit}`,
 		{ headers: UA, signal: AbortSignal.timeout(8_000) },
 	);
 	if (!res.ok) return [];
 	const { result } = (await res.json()) as { result: string[] | null };
 	if (!result?.length) return [];
 
-	const bulk = await fetch("https://api.postcodes.io/postcodes", {
+	const bulk = await fetch(`${POSTCODES_URL}/postcodes`, {
 		method: "POST",
 		headers: { ...UA, "content-type": "application/json" },
 		body: JSON.stringify({ postcodes: result }),
@@ -99,7 +121,7 @@ async function photon(q: string, limit: number): Promise<Place[]> {
 		lon: "-1.8",
 		bbox: "-8.7,49.8,2,61",
 	});
-	const res = await fetch(`https://photon.komoot.io/api/?${params}`, {
+	const res = await fetch(`${PHOTON_URL}/api/?${params}`, {
 		headers: UA,
 		signal: AbortSignal.timeout(8_000),
 	});

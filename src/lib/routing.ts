@@ -6,7 +6,7 @@ import type { LngLat, Place } from "./types";
  * development but rate limited and has no SLA. Point OSRM_URL at a self-hosted
  * instance (or swap for GraphHopper / Valhalla) before launch.
  */
-const OSRM_URL = process.env.OSRM_URL ?? "https://router.project-osrm.org";
+const OSRM_URL = process.env.OSRM_URL || "https://router.project-osrm.org";
 
 interface OsrmTable {
 	code: string;

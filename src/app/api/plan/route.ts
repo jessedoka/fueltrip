@@ -1,9 +1,17 @@
+import { allow, clientIp } from "@/lib/rateLimit";
 import { planTrip } from "@/lib/tripPlan";
 import type { PlanRequest, Place, Preference, Vehicle } from "@/lib/types";
 
 const PREFERENCES: Preference[] = ["cheapest", "balanced", "fastest"];
 
 export async function POST(request: Request) {
+	if (!allow(`plan:${clientIp(request)}`, 10, 60_000)) {
+		return Response.json(
+			{ error: "Too many plans, try again in a minute." },
+			{ status: 429, headers: { "retry-after": "60" } },
+		);
+	}
+
 	let body: unknown;
 	try {
 		body = await request.json();

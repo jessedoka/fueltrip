@@ -10,6 +10,11 @@ import type { LngLat, Place, RouteOption } from "@/lib/types";
 setWorkerUrl("/maplibre/maplibre-gl-worker.mjs");
 
 const STYLE_URL = "https://tiles.openfreemap.org/styles/positron";
+const DATA_ATTRIBUTION = [
+	'<a href="https://maplibre.org/" target="_blank">MapLibre</a>',
+	'Prices: <a href="https://www.gov.uk/guidance/access-the-latest-fuel-prices-and-forecourt-data-via-api-or-email" target="_blank">Fuel Finder</a> (Open Government Licence) and retailer open data feeds',
+	'Postcodes: <a href="https://postcodes.io/" target="_blank">postcodes.io</a>; contains OS data © Crown copyright and database right, Royal Mail data © Royal Mail copyright and database right, ONS data © Crown copyright',
+];
 const UK_BOUNDS: [LngLat, LngLat] = [
 	[-8.2, 49.9],
 	[1.8, 58.7],
@@ -43,7 +48,10 @@ export default function MapView({ from, to, routes, selectedId, onSelectRoute, p
 			style: STYLE_URL,
 			bounds: UK_BOUNDS,
 			fitBoundsOptions: { padding: 40 },
-			attributionControl: { compact: true },
+			// The tiles' TileJSON supplies the OpenFreeMap / OpenMapTiles / OpenStreetMap credit
+			// (routes and place search are OSM data too). Compact mode starts expanded and only
+			// collapses once the user drags the map.
+			attributionControl: { compact: true, customAttribution: DATA_ATTRIBUTION },
 		});
 		mapRef.current = map;
 		map.on("load", () => {
