@@ -44,3 +44,6 @@ next-env.d.ts
 # MapLibre worker, copied on install
 /public/maplibre
 docs/*
+
+.plan
+.coach
