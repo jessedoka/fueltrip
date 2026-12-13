@@ -43,7 +43,9 @@ next-env.d.ts
 
 # MapLibre worker, copied on install
 /public/maplibre
-docs/*
+
+# docs/ holds the spec sheets and is tracked. It used to be ignored with
+# `docs/*`, which silently hid any NEW file added here.
 
 .plan
 .coach
