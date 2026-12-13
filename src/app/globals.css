@@ -13,7 +13,7 @@
 	--font-mono: var(--font-geist-mono);
 }
 
-/* Light only for now: the map style and panel are designed as a light pair. */
+/* Light only: the map style and floating panel are designed as a light pair. */
 html {
 	color-scheme: light;
 }
@@ -22,108 +22,4 @@ body {
 	background: var(--background);
 	color: var(--foreground);
 	font-family: var(--font-geist-sans), system-ui, sans-serif;
-}
-
-/* Start / destination icons, shared by the panel and the map. */
-.ft-icon-start,
-.ft-icon-end {
-	display: inline-block;
-	flex-shrink: 0;
-	width: 20px;
-	height: 20px;
-	border-radius: 9999px;
-}
-.ft-icon-start {
-	background: #0a0a0a
-		url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M8 6.5v7l5.5-3.5z' fill='white'/%3E%3C/svg%3E")
-		center / 100% no-repeat;
-}
-.ft-icon-end {
-	border: 2px solid #0a0a0a;
-	background-color: white;
-	background-image: conic-gradient(#0a0a0a 25%, white 0 50%, #0a0a0a 0 75%, white 0);
-	background-size: 7px 7px;
-}
-
-.ft-pin {
-	width: 26px;
-	height: 26px;
-	border-radius: 9999px;
-	box-shadow: 0 0 0 3px white, 0 2px 6px rgb(0 0 0 / 0.3);
-}
-.ft-pin-start {
-	background: #0a0a0a
-		url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M8 6.5v7l5.5-3.5z' fill='white'/%3E%3C/svg%3E")
-		center / 100% no-repeat;
-}
-.ft-pin-end {
-	border: 2px solid #0a0a0a;
-	background-color: white;
-	background-image: conic-gradient(#0a0a0a 25%, white 0 50%, #0a0a0a 0 75%, white 0);
-	background-size: 8px 8px;
-}
-
-/* Planned fuel stop: a black pill with the stop number and price. */
-.ft-stop {
-	display: flex;
-	align-items: center;
-	gap: 6px;
-	padding: 3px 9px 3px 3px;
-	border-radius: 9999px;
-	background: #0a0a0a;
-	color: white;
-	font: 600 12px/1 var(--font-geist-sans), system-ui, sans-serif;
-	box-shadow: 0 2px 6px rgb(0 0 0 / 0.3);
-	position: relative;
-}
-.ft-stop::after {
-	content: "";
-	position: absolute;
-	left: 50%;
-	bottom: -5px;
-	translate: -50% 0;
-	border: 5px solid transparent;
-	border-bottom: 0;
-	border-top-color: #0a0a0a;
-}
-.ft-stop-n {
-	display: grid;
-	place-items: center;
-	width: 20px;
-	height: 20px;
-	border-radius: 9999px;
-	background: white;
-	color: #0a0a0a;
-	font-size: 11px;
-}
-
-/* Route alternative labels on the map, like "5h 19m · 1 stop". */
-.ft-chip {
-	display: flex;
-	flex-direction: column;
-	align-items: flex-start;
-	gap: 2px;
-	padding: 6px 10px;
-	border-radius: 8px;
-	background: white;
-	color: #0a0a0a;
-	font: 12px/1.2 var(--font-geist-sans), system-ui, sans-serif;
-	box-shadow: 0 2px 8px rgb(0 0 0 / 0.2);
-	cursor: pointer;
-	white-space: nowrap;
-}
-.ft-chip strong {
-	font-size: 14px;
-	font-weight: 600;
-}
-.ft-chip span {
-	color: #525252;
-}
-.ft-chip-selected {
-	background: #0a0a0a;
-	color: white;
-	z-index: 1;
-}
-.ft-chip-selected span {
-	color: #d4d4d4;
 }
